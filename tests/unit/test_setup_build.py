@@ -507,6 +507,8 @@ def test_native_metax_rejects_staged_vendor_libtorch(
         ("hygon", False, False),
         ("hygon", True, False),
         ("hygon", True, True),
+        ("thead", False, True),
+        ("ppu", False, True),
     ],
 )
 @pytest.mark.parametrize("different_owner", [False, True])
@@ -577,6 +579,8 @@ def test_native_host_ci_build_excludes_the_default_build(
         "    assert not (root / 'build').exists(), 'inherited build cache'\n"
         "    assert not (root / 'torch_fl/lib_metax').exists(), 'inherited vendor bundle'\n"
         "    assert os.environ['FLAGOS_BUILD_NATIVE_HOST'] == '1'\n"
+        "    if os.environ['FLAGOS_ACCELERATOR'] in ('thead', 'ppu'):\n"
+        "        assert os.environ['GEMS_VENDOR'] == 'thead'\n"
         "    if overlap:\n"
         "        deps = Path(os.environ['PYTHONPATH'].split(os.pathsep)[0])\n"
         "        assert (deps / 'private-cython').is_file()\n"
@@ -660,6 +664,7 @@ def test_native_host_ci_build_excludes_the_default_build(
         "PREFLIGHT_RECEIPT": str(preflight_receipt),
         "PYTHONPATH": str(install),
     }
+    env.pop("GEMS_VENDOR", None)
 
     def run(*arguments):
         result = subprocess.run(
@@ -721,7 +726,7 @@ def test_native_host_ci_build_excludes_the_default_build(
     wheel_record = json.loads((evidence / "wheel.json").read_text())
     assert wheel_record["wheel"] == "native.whl"
     assert wheel_record["plan"] == plan
-    if vendor == "hygon":
+    if native_default or vendor == "hygon":
         assert not install.exists()
         install = runner_temp / "torch-fl-native-host-install"
         assert (evidence / "installed-preflight.log").is_file()
