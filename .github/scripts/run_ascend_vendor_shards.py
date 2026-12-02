@@ -14,6 +14,7 @@ from pathlib import Path
 from pytest_device_shards import collect_nodeids, nodeids_by_file, run_workers
 
 VISIBILITY = "ASCEND_RT_VISIBLE_DEVICES"
+DEVICE_PROBE_OUTPUT = "Ascend physical devices: "
 WORKERS = 4
 
 # Round the slowest file durations from the serial Ascend CI samples. Most
@@ -60,7 +61,7 @@ def physical_device_ids():
 
 
 def verified_masks(environment, *, check_runtime=False, workdir=None):
-    if VISIBILITY in environment:
+    if VISIBILITY in environment or "ASCEND_DEVICE_ID" in environment:
         return []
 
     arguments = [sys.executable, __file__, "--physical-device-ids"]
@@ -75,6 +76,15 @@ def verified_masks(environment, *, check_runtime=False, workdir=None):
             text=True,
             timeout=20,
         )
+        if check_runtime:
+            output = next(
+                (
+                    line.removeprefix(DEVICE_PROBE_OUTPUT)
+                    for line in output.splitlines()
+                    if line.startswith(DEVICE_PROBE_OUTPUT)
+                ),
+                "",
+            )
         return json.loads(output)
 
     try:
@@ -146,12 +156,14 @@ def main(command):
         ["--physical-device-ids", "--check-runtime"],
     ):
         devices = physical_device_ids()
+        marker = ""
         if command[-1] == "--check-runtime":
             import torch_fl
 
             if torch_fl.flagos.device_count() != len(devices):
                 raise RuntimeError("Torch-FL and AscendCL disagree on visible devices")
-        print(json.dumps(devices))
+            marker = DEVICE_PROBE_OUTPUT
+        print(marker + json.dumps(devices), flush=True)
         return 0
     if command[:4] != ["python", "-m", "pytest", "tests/integration/ops/"]:
         raise SystemExit(

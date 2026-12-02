@@ -42,7 +42,28 @@ def test_ascend_checks_device_identity_under_each_mask(
     assert probes == [None, "0,2"] + expected[1:]
     probes.clear()
     assert shards.verified_masks({"ASCEND_RT_VISIBLE_DEVICES": "0,2"}) == []
+    assert shards.verified_masks({"ASCEND_DEVICE_ID": "0"}) == []
     assert probes == []
+
+
+def test_ascend_runtime_probe_can_log_during_import(shards, monkeypatch):
+    def probe(argv, *, env, **kwargs):
+        assert argv[-1] == "--check-runtime"
+        selected = env.get(shards.VISIBILITY)
+        ids = (
+            [int(value) for value in selected.split(",")]
+            if selected
+            else list(range(8))
+        )
+        return (
+            "Runtime initialized\n"
+            + shards.DEVICE_PROBE_OUTPUT
+            + json.dumps(ids)
+            + "\nDone\n"
+        )
+
+    monkeypatch.setattr(shards.subprocess, "check_output", probe)
+    assert shards.verified_masks({}, check_runtime=True) == ["0,1", "2,3", "4,5", "6,7"]
 
 
 def test_ascend_runs_the_original_command_with_insufficient_devices(
@@ -53,7 +74,7 @@ def test_ascend_runs_the_original_command_with_insufficient_devices(
     monkeypatch.setattr(
         shards.subprocess,
         "check_output",
-        lambda *args, **kwargs: json.dumps(list(range(7))),
+        lambda *args, **kwargs: shards.DEVICE_PROBE_OUTPUT + json.dumps(list(range(7))),
     )
 
     def exec_original(executable, command, environment):
