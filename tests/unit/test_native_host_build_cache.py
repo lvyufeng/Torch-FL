@@ -35,11 +35,16 @@ def integration_steps():
     return workflow["jobs"]["integration-tests"]["steps"]
 
 
+@pytest.mark.parametrize("vendor", ("hygon", "thead"))
 @pytest.mark.parametrize("success", (True, False))
-def test_hygon_cpython_prebuild_seals_only_completed_cache(
-    tmp_path, monkeypatch, success
+def test_cpython_prebuild_seals_only_completed_cache(
+    tmp_path, monkeypatch, vendor, success
 ):
     directory = tmp_path / "compiler-cache"
+    headers = tmp_path / "verified-headers"
+    headers.mkdir()
+    monkeypatch.setenv("FLAGOS_ACCELERATOR", vendor)
+    monkeypatch.setenv("TORCH_FL_THEAD_CPYTHON_HEADERS", str(headers))
     sealed = []
 
     def prepare(source, temporary, resources, **options):
@@ -50,13 +55,21 @@ def test_hygon_cpython_prebuild_seals_only_completed_cache(
             "_TORCH_FL_NATIVE_HOST_CCACHE": str(temporary / "ccache"),
             "CC": "gcc -fPIC",
             "LC_CTYPE": "C.UTF-8",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
         }
 
     def run(command, *, env, check):
-        assert check and Path(command[1]).name == "prebuild_hygon_hosts.py"
+        assert check and Path(command[1]).name == "prebuild_native_hosts.py"
+        assert command[2] == vendor
         assert env["CCACHE_BASEDIR"] == command[-1]
-        assert env["CC"].endswith(f"gcc -fPIC -ffile-prefix-map={command[-1]}=.")
-        assert env["LANG"] == env["LC_ALL"] == "en_US.UTF-8"
+        compiler = "gcc -fPIC" if vendor == "hygon" else "gcc"
+        assert env["CC"].endswith(f"{compiler} -ffile-prefix-map={command[-1]}=.")
+        locale = "en_US.UTF-8" if vendor == "hygon" else "C.UTF-8"
+        assert env["LANG"] == env["LC_ALL"] == locale
+        if vendor == "thead":
+            assert env["_TORCH_FL_NATIVE_HOST_CPYTHON_HEADERS"] == str(headers)
+            assert " -O3 " in env["CFLAGS"]
         assert "LC_CTYPE" not in env
         if not success:
             raise subprocess.CalledProcessError(1, command)
@@ -114,7 +127,8 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert "inputs.platform == 'thead'" in prepare["if"]
     assert "TORCH_FL_CI_NATIVE_HOST_CACHE == '1'" in prepare["if"]
     assert "'native_host_build'" in prepare["if"]
-    assert "inputs.platform == 'hygon'" in cpu["if"]
+    assert cpu["env"]["CACHE_PLATFORM"] == "${{ inputs.platform }}"
+    assert '--ready-cpu "$CACHE_PLATFORM"' in cpu["run"]
     assert "github.event_name == 'push'" in cpu["if"]
     assert "github.ref == 'refs/heads/main'" in cpu["if"]
     assert "(inputs.checkout_ref || github.sha) == github.workflow_sha" in cpu["if"]
@@ -153,19 +167,21 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert all(step["continue-on-error"] for step in (cpu, late, restore, verify, save))
 
 
-def test_hygon_cpu_prebuild_never_blocks_hardware_or_parity():
+@pytest.mark.parametrize("vendor", ("hygon", "thead"))
+def test_cpu_prebuild_never_blocks_hardware_or_parity(vendor):
     main = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
-    job = main["hygon-cpu-prebuild"]
+    name = f"{vendor}-cpu-prebuild"
+    job = main[name]
     assert job["needs"] == "resolve-checkout"
     assert "github.event_name == 'push'" in job["if"]
     assert "github.ref == 'refs/heads/main'" in job["if"]
     assert "github.run_attempt == 1" in job["if"]
     for existing in ("discover-platforms", "platform-pipeline", "ci-complete"):
-        assert "hygon-cpu-prebuild" not in main[existing]["needs"]
+        assert name not in main[existing]["needs"]
     recipe = yaml.safe_load((ROOT / job["uses"]).read_text())["jobs"]["prepare"]
     assert recipe["runs-on"] == "ubuntu-24.04"
     assert recipe["continue-on-error"] is True
-    assert recipe["steps"][-1]["with"]["name"] == "hygon-native-host-cpu-cache-v2"
+    assert recipe["steps"][-1]["with"]["name"] == f"{vendor}-native-host-cpu-cache-v2"
 
 
 @pytest.mark.parametrize("vendor", ["hygon", "thead"])

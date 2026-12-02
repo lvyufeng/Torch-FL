@@ -15,11 +15,14 @@ from github_api import GitHub, GitHubError
 
 
 VENDORS = ("hygon", "thead")
-HYGON_CPU_ARTIFACT = "hygon-native-host-cpu-cache-v2"
 
 
 def artifact_name(vendor):
     return f"{vendor}-native-host-main-cache-v2"
+
+
+def cpu_artifact_name(vendor):
+    return f"{vendor}-native-host-cpu-cache-v2"
 
 
 def runner_repo_api(path):
@@ -70,10 +73,7 @@ def find_seeds(repo_api, repository_id, current_run, platforms):
     for vendor in VENDORS:
         if vendor not in platforms:
             continue
-        names = [artifact_name(vendor)]
-        if vendor == "hygon":
-            names.append(HYGON_CPU_ARTIFACT)
-        for name in names:
+        for name in (artifact_name(vendor), cpu_artifact_name(vendor)):
             try:
                 entries = seed_candidates(repo_api, repository_id, current_run, name)
             except (GitHubError, KeyError, TypeError, ValueError) as error:
@@ -124,14 +124,15 @@ def find_seeds(repo_api, repository_id, current_run, platforms):
     return seeds
 
 
-def ready_hygon_cpu_seed(repo_api, repository_id, run_id, head_sha):
-    artifacts = repo_api(
-        f"actions/runs/{run_id}/artifacts?name={HYGON_CPU_ARTIFACT}&per_page=20"
-    )["artifacts"]
+def ready_cpu_seed(repo_api, repository_id, run_id, head_sha, vendor):
+    name = cpu_artifact_name(vendor)
+    artifacts = repo_api(f"actions/runs/{run_id}/artifacts?name={name}&per_page=20")[
+        "artifacts"
+    ]
     for artifact in artifacts:
         run = artifact.get("workflow_run") or {}
         if (
-            artifact["name"] == HYGON_CPU_ARTIFACT
+            artifact["name"] == name
             and finalized(artifact)
             and run.get("id") == run_id
             and run.get("repository_id") == repository_id
@@ -139,7 +140,7 @@ def ready_hygon_cpu_seed(repo_api, repository_id, run_id, head_sha):
             and run.get("head_branch") == "main"
             and run.get("head_sha") == head_sha
         ):
-            return {"run_id": str(run_id), "name": HYGON_CPU_ARTIFACT}
+            return {"run_id": str(run_id), "name": name}
     return None
 
 
@@ -152,21 +153,24 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--late-platform", choices=VENDORS)
-    modes.add_argument("--ready-hygon-cpu", action="store_true")
+    modes.add_argument("--ready-cpu", choices=VENDORS)
     args = parser.parse_args(argv)
     try:
         repository_id = int(os.environ["GITHUB_REPOSITORY_ID"])
         current_run = int(os.environ["GITHUB_RUN_ID"])
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-            if args.ready_hygon_cpu:
-                seed = ready_hygon_cpu_seed(
+            if args.ready_cpu:
+                seed = ready_cpu_seed(
                     runner_repo_api,
                     repository_id,
                     current_run,
                     os.environ["GITHUB_SHA"],
+                    args.ready_cpu,
                 )
                 if seed:
-                    print(f"Using the Hygon CPU compiler cache from run {current_run}.")
+                    print(
+                        f"Using the {args.ready_cpu} CPU compiler cache from run {current_run}."
+                    )
                     write_restore(output, seed)
                 return 0
             if args.late_platform:

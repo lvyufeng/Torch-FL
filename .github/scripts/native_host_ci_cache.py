@@ -181,6 +181,7 @@ def cache_environment(source, temporary, resources, *, directory=None, snapshot=
     environment = os.environ.copy()
     environment.pop("CYTHON_CACHE_DIR", None)
     environment.pop("_TORCH_FL_NATIVE_HOST_CCACHE", None)
+    environment.pop("_TORCH_FL_NATIVE_HOST_CPYTHON_HEADERS", None)
     try:
         cython.mkdir(parents=True, exist_ok=True)
         # Cython writes each entry through a fixed temporary filename.
@@ -211,6 +212,12 @@ def cache_environment(source, temporary, resources, *, directory=None, snapshot=
     if snapshot is None:
         snapshot = os.environ.get("TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT") == "1"
     namespace = cache_namespace(source, snapshot=snapshot)
+    if cache_vendor() == "thead":
+        for category in ("LC_CTYPE", "LC_MESSAGES", "LANGUAGE"):
+            environment.pop(category, None)
+        environment.update(LANG="C.UTF-8", LC_ALL="C.UTF-8")
+        if headers := sysconfig.get_config_var("INCLUDEPY"):
+            environment["_TORCH_FL_NATIVE_HOST_CPYTHON_HEADERS"] = headers
     # setup.py configures CMake in a fresh build directory before it compiles
     # the generated Native Host extensions.
     for language in ("C", "CXX"):
@@ -279,8 +286,7 @@ def build(evidence):
 
 
 def prebuild_cpython(directory):
-    if cache_vendor() != "hygon":
-        raise ValueError("CPython cache prebuild requires the Hygon default wheel")
+    vendor = cache_vendor()
     directory = directory.resolve()
     source = Path.cwd()
     with tempfile.TemporaryDirectory(
@@ -291,22 +297,33 @@ def prebuild_cpython(directory):
         )
         compiler_cache = environment.get("_TORCH_FL_NATIVE_HOST_CCACHE")
         if not compiler_cache or not environment.get("CYTHON_CACHE_DIR"):
-            raise ValueError("Hygon CPython prebuild requires both compiler caches")
+            raise ValueError("CPython prebuild requires both compiler caches")
         # ccache includes the compiler diagnostic locale in its key. Use the
-        # same environment as the stock Hygon image rather than Ubuntu's
-        # interpreter-provided C.UTF-8 setting.
+        # same locale as the wheel build.
         for category in ("LC_CTYPE", "LC_MESSAGES"):
             environment.pop(category, None)
         environment.update(
             CCACHE_BASEDIR=temporary,
-            GEMS_VENDOR="hygon",
-            FLAGTREE_BACKEND="hcu",
-            LANG="en_US.UTF-8",
-            LC_ALL="en_US.UTF-8",
-            LANGUAGE="en_US.UTF-8",
+            GEMS_VENDOR=vendor,
+            FLAGTREE_BACKEND={"hygon": "hcu", "thead": "ppu"}[vendor],
             TORCH_DEVICE_BACKEND_AUTOLOAD="0",
             PYTHONDONTWRITEBYTECODE="1",
         )
+        if vendor == "thead":
+            headers = Path(os.environ["TORCH_FL_THEAD_CPYTHON_HEADERS"])
+            if not headers.is_dir():
+                raise ValueError("The verified T-Head Python headers are missing")
+            environment.update(
+                _TORCH_FL_NATIVE_HOST_CPYTHON_HEADERS=str(headers.resolve()),
+                CC="gcc",
+                CXX="g++",
+                CFLAGS="-fno-strict-overflow -Wsign-compare -DNDEBUG -g -O3 -Wall",
+                LDSHARED="gcc -shared",
+            )
+        else:
+            environment.update(
+                LANG="en_US.UTF-8", LC_ALL="en_US.UTF-8", LANGUAGE="en_US.UTF-8"
+            )
         for compiler in ("CC", "CXX"):
             command = environment.get(compiler) or sysconfig.get_config_var(compiler)
             if command:
@@ -317,13 +334,16 @@ def prebuild_cpython(directory):
         subprocess.run(
             [
                 sys.executable,
-                str(Path(__file__).with_name("prebuild_hygon_hosts.py")),
+                str(Path(__file__).with_name("prebuild_native_hosts.py")),
+                vendor,
                 temporary,
             ],
             env=environment,
             check=True,
         )
-        print(f"Hygon CPython prebuild ccache: {json.dumps(cache_stats(environment))}")
+        print(
+            f"{vendor} CPython prebuild ccache: {json.dumps(cache_stats(environment))}"
+        )
     seal_snapshot(directory, source)
 
 

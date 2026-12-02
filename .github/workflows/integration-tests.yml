@@ -269,7 +269,7 @@ jobs:
           elif [[ "$MAIN_SEED_RUN" =~ ^[1-9][0-9]*$ && "$MAIN_SEED_RUN" != "$GITHUB_RUN_ID" ]]; then
             seed_name="${MAIN_SEED_NAME:-$main_artifact}"
             if [[ "$seed_name" == "$main_artifact" ||
-                  ( "$CACHE_PLATFORM" == hygon && "$seed_name" == hygon-native-host-cpu-cache-v2 ) ]]; then
+                  "$seed_name" == "$CACHE_PLATFORM-native-host-cpu-cache-v2" ]]; then
               printf 'restore_run=%s\nrestore_name=%s\n' "$MAIN_SEED_RUN" "$seed_name" >> "$GITHUB_OUTPUT"
             fi
           fi
@@ -295,18 +295,19 @@ jobs:
           fi
 
       # The optional producer can finish before this runner reaches the build.
-      - name: Check for this run's prepared Hygon cache
+      - name: Check for this run's prepared Native Host cache
         id: native-host-cpu-seed
         if: >-
-          ${{ steps.native-host-cache.outcome == 'success' && inputs.platform == 'hygon' &&
+          ${{ steps.native-host-cache.outcome == 'success' &&
               github.run_attempt == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
               (inputs.checkout_repository || github.repository) == github.repository &&
               (inputs.checkout_ref || github.sha) == github.workflow_sha }}
         continue-on-error: true
         timeout-minutes: 1
         env:
+          CACHE_PLATFORM: ${{ inputs.platform }}
           GH_TOKEN: ${{ github.token }}
-        run: timeout 5s python .github/scripts/ci/find_native_host_cache_seeds.py --ready-hygon-cpu
+        run: timeout 5s python .github/scripts/ci/find_native_host_cache_seeds.py --ready-cpu "$CACHE_PLATFORM"
 
       # A main seed may have been published since the plan queued this job.
       # Run the credentialed lookup from the caller workflow's own revision.
@@ -349,6 +350,7 @@ jobs:
         timeout-minutes: 1
         env:
           CACHE_DIR: ${{ steps.native-host-cache.outputs.directory }}/restored
+          CACHE_PLATFORM: ${{ inputs.platform }}
           TORCH_FL_CI_IMAGE: ${{ needs.configuration.outputs.ci_image }}
           CACHE_NAME: ${{ steps.native-host-cpu-seed.outputs.restore_name || steps.native-host-cache.outputs.restore_name || steps.native-host-late-seed.outputs.restore_name }}
         run: |
@@ -357,7 +359,7 @@ jobs:
           source=main
           if (( GITHUB_RUN_ATTEMPT > 1 )); then
             source=attempt
-          elif [[ "$CACHE_NAME" == hygon-native-host-cpu-cache-v2 ]]; then
+          elif [[ "$CACHE_NAME" == "$CACHE_PLATFORM-native-host-cpu-cache-v2" ]]; then
             source=cpu
           fi
           printf 'source=%s\n' "$source" >> "$GITHUB_OUTPUT"

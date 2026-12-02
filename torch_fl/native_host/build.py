@@ -16,6 +16,7 @@ import inspect
 import json
 import os
 from pathlib import Path
+import shutil
 import symtable
 import sys
 import types
@@ -994,6 +995,47 @@ def translate_python_hosts(cython_extensions, jobs):
     )
 
 
+def build_host_extensions(extensions, output, build_temp, jobs):
+    from setuptools import Distribution
+
+    distribution = Distribution(
+        {"name": "torch-fl-host-probe", "ext_modules": extensions}
+    )
+    command = distribution.get_command_obj("build_ext")
+    command.build_lib = str(output)
+    command.build_temp = str(build_temp / "objects")
+    command.parallel = jobs
+    command.ensure_finalized()
+
+    if headers := os.environ.get("_TORCH_FL_NATIVE_HOST_CPYTHON_HEADERS"):
+        from setuptools._distutils.sysconfig import get_python_inc
+
+        # The CPU producer and the wheel builder use different Python prefixes.
+        # Name the identical header tree relative to the compilation directory.
+        staged = build_temp / "python-headers"
+        shutil.copytree(headers, staged, dirs_exist_ok=True)
+        python_includes = {
+            Path(get_python_inc()).resolve(),
+            Path(get_python_inc(plat_specific=True)).resolve(),
+        }
+        venv_include = Path(sys.exec_prefix, "include").resolve()
+        includes = []
+        for directory in command.include_dirs:
+            path = Path(directory).resolve()
+            if path in python_includes:
+                directory = os.path.relpath(staged)
+            elif path == venv_include and (
+                not path.is_dir() or not any(path.iterdir())
+            ):
+                continue
+            if directory not in includes:
+                includes.append(directory)
+        command.include_dirs = includes
+
+    command.run()
+    return command
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -1013,7 +1055,6 @@ def main():
     import torch_fl  # noqa: F401
     import torch
     import triton
-    from setuptools import Distribution
 
     output = args.output.resolve()
     source_root = args.source_root.resolve()
@@ -1115,15 +1156,7 @@ def main():
             )
         )
         return
-    distribution = Distribution(
-        {"name": "torch-fl-host-probe", "ext_modules": extensions}
-    )
-    command = distribution.get_command_obj("build_ext")
-    command.build_lib = str(output)
-    command.build_temp = str(build_temp / "objects")
-    command.parallel = args.jobs
-    command.ensure_finalized()
-    command.run()
+    command = build_host_extensions(extensions, output, build_temp, args.jobs)
     if namespace != WHEEL_PACKAGE:
         stage_native_sources(backend, native_dir, package / "csrc")
     elif output != source_root:

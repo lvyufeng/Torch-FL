@@ -43,13 +43,16 @@ The integration job can check again when its runner starts using the same
 producer checks. Retries restore their own run's artifact. Fork pull requests
 publish their snapshots for retries of the same run.
 
-On a push to main, a GitHub-hosted CPU job starts Hygon precompilation as soon
-as the checkout SHA is resolved. It reuses the verified Ubuntu toolchain and
-previous compiler snapshot when available, builds the generated CPython hosts,
-and publishes a sealed snapshot. The Hygon hardware job can restore a ready
-snapshot from its own run or an earlier main run. It starts as soon as its
-hardware runner is available. The build can proceed with an empty cache when a
-snapshot is still running, fails to transfer, or fails verification.
+On a push to main, GitHub-hosted CPU jobs start Hygon and T-Head precompilation
+as soon as the checkout SHA is resolved. Hygon reuses its verified Ubuntu
+toolchain. T-Head reproduces the Python headers from the public CPython
+release and verifies their full manifest against the CI image. Its CPU job and
+wheel builder use the same relative include path and compiler locale. Each
+producer can reuse a previous compiler snapshot and publishes a sealed
+snapshot after compiling the generated CPython hosts. Hardware jobs start as
+soon as runners become available and can restore a ready snapshot from the
+same run or an earlier main run. The build can proceed with an empty cache
+when a snapshot is still running, fails to transfer, or fails verification.
 
 Every restore checks the image, interpreter ABI, installed dependency versions,
 version pins, and the digest of every cached file. Each job builds in a fresh

@@ -1,0 +1,51 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Prepare the T-Head Native Host compiler cache
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    name: Prebuild T-Head CPython hosts on CPU
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Look up the previous main compiler snapshot
+        id: previous-cache
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 15s python3 .github/scripts/ci/find_native_host_cache_seeds.py --late-platform thead
+      - name: Restore the previous compiler snapshot
+        if: steps.previous-cache.outputs.restore_run != ''
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          name: ${{ steps.previous-cache.outputs.restore_name }}
+          run-id: ${{ steps.previous-cache.outputs.restore_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/thead-native-host/previous
+      - name: Prepare the public Python headers and compile the cache
+        run: bash .github/scripts/prepare_thead_cpu_cache.sh
+      - name: Publish the verified compiler snapshot
+        uses: actions/upload-artifact@v4
+        timeout-minutes: 2
+        with:
+          name: thead-native-host-cpu-cache-v2
+          path: ${{ runner.temp }}/thead-native-host/ready/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

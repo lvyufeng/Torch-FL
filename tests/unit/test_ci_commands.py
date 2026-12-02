@@ -128,7 +128,7 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
         run(9),
         run(current_run),
     ]
-    cpu_name = NATIVE_HOST_SEEDS.HYGON_CPU_ARTIFACT
+    cpu_name = NATIVE_HOST_SEEDS.cpu_artifact_name("hygon")
     cpu_query = f"actions/artifacts?name={cpu_name}&per_page=30"
     requests = {
         cpu_query: {"artifacts": [artifact(2, 30, name=cpu_name)]},
@@ -137,6 +137,9 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
         },
         "actions/artifacts?name=thead-native-host-main-cache-v2&per_page=30": {
             "artifacts": [artifact(6, 6, "thead"), artifact(current_run, 10, "thead")],
+        },
+        "actions/artifacts?name=thead-native-host-cpu-cache-v2&per_page=30": {
+            "artifacts": [],
         },
         "actions/workflows/ci.yml/runs?event=push&branch=main&per_page=50": {
             "workflow_runs": runs,
@@ -210,6 +213,7 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
     )
 
 
+@pytest.mark.parametrize("vendor", ("hygon", "thead"))
 @pytest.mark.parametrize(
     "changes, ready",
     [
@@ -223,9 +227,12 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
         ({"workflow_run": {"head_branch": "topic"}}, False),
     ],
 )
-def test_same_run_hygon_prebuild_requires_a_finalized_matching_artifact(changes, ready):
+def test_same_run_prebuild_requires_a_finalized_matching_artifact(
+    changes, ready, vendor
+):
+    artifact_name = f"{vendor}-native-host-cpu-cache-v2"
     artifact = {
-        "name": "hygon-native-host-cpu-cache-v2",
+        "name": artifact_name,
         "expired": False,
         "digest": "sha256:" + "f" * 64,
         "workflow_run": {
@@ -242,15 +249,11 @@ def test_same_run_hygon_prebuild_requires_a_finalized_matching_artifact(changes,
     )
 
     def repo_api(path):
-        assert path == (
-            "actions/runs/10/artifacts?name=hygon-native-host-cpu-cache-v2&per_page=20"
-        )
+        assert path == f"actions/runs/10/artifacts?name={artifact_name}&per_page=20"
         return {"artifacts": [artifact]}
 
-    seed = NATIVE_HOST_SEEDS.ready_hygon_cpu_seed(repo_api, 123, 10, SHA)
-    assert seed == (
-        {"run_id": "10", "name": "hygon-native-host-cpu-cache-v2"} if ready else None
-    )
+    seed = NATIVE_HOST_SEEDS.ready_cpu_seed(repo_api, 123, 10, SHA, vendor)
+    assert seed == ({"run_id": "10", "name": artifact_name} if ready else None)
 
 
 class FakeGitHub:
