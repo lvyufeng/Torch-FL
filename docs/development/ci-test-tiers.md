@@ -37,12 +37,19 @@ place; direct invocations without the option still run every matching file.
 The Hygon and T-Head integration lanes save CMake and Native Host compiler
 objects alongside Cython output as platform-specific Actions artifacts after
 the Native Host build and preflight pass.
-On a first attempt, CI can restore a seed from an earlier push to main.
+On a first attempt, CI can restore a seed from a previous push to main.
 GitHub-hosted CI selects that producer before dispatching the hardware matrix.
-If it finds none, the integration job checks again when its runner starts,
-using the workflow's own checkout and the same producer checks.
-Retries restore their own run's artifact. Fork pull requests publish their
-snapshots for retries of the same run.
+The integration job can check again when its runner starts using the same
+producer checks. Retries restore their own run's artifact. Fork pull requests
+publish their snapshots for retries of the same run.
+
+On a push to main, a GitHub-hosted CPU job starts Hygon precompilation as soon
+as the checkout SHA is resolved. It reuses the verified Ubuntu toolchain and
+previous compiler snapshot when available, builds the generated CPython hosts,
+and publishes a sealed snapshot. The Hygon hardware job can restore a ready
+snapshot from its own run or an earlier main run. It starts as soon as its
+hardware runner is available. The build can proceed with an empty cache when a
+snapshot is still running, fails to transfer, or fails verification.
 
 Every restore checks the image, interpreter ABI, installed dependency versions,
 version pins, and the digest of every cached file. Each job builds in a fresh
@@ -51,11 +58,9 @@ empty cache directory. Artifacts expire after 14 days.
 
 The build records cache hits and wheel build time in `native-host-cache.json`.
 The fresh wheel still goes through preflight, installation, and hardware tests.
-The cache controller also supports `--prebuild-cpython CACHE_DIR` for the
-default Hygon wheel. In a matching CPU environment with the pinned Torch,
-FlagTree, FlagGems, Cython, and compiler, it stages the same generated
-CPython hosts and seals their compiler cache before hardware testing. The
-hardware job can use those entries when building its own verified wheel.
+The CPU producer calls `--prebuild-cpython CACHE_DIR` with the pinned Torch,
+FlagTree, FlagGems, Cython, and compiler versions. `native-host-cache.json`
+labels a restored CPU snapshot as `cpu`.
 For manual cold and warm measurements, set `TORCH_FL_CI_NATIVE_HOST_CACHE=1` when
 running `build_native_hosts_ci.sh --build-default`. Use a fresh directory in
 `TORCH_FL_CI_NATIVE_HOST_CACHE_DIR` initially and reuse it for the warm build.

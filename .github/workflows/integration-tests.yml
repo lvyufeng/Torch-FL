@@ -81,6 +81,11 @@ on:
         required: false
         type: string
         default: ''
+      native_host_seed_name:
+        description: Name of the verified Native Host snapshot for the seed run
+        required: false
+        type: string
+        default: ''
     secrets:
       FLAGCICD_API_TOKEN:
         description: Optional token for publishing pytest results and Python coverage to FlagCICD
@@ -247,6 +252,7 @@ jobs:
         env:
           CACHE_PLATFORM: ${{ inputs.platform }}
           MAIN_SEED_RUN: ${{ inputs.native_host_seed_run }}
+          MAIN_SEED_NAME: ${{ inputs.native_host_seed_name }}
           MAIN_SEED_PRODUCER: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (inputs.checkout_repository || github.repository) == github.repository && (inputs.checkout_ref || github.sha) == github.sha }}
         run: |
           set -euo pipefail
@@ -261,7 +267,11 @@ jobs:
           if (( GITHUB_RUN_ATTEMPT > 1 )); then
             printf 'restore_run=%s\nrestore_name=%s\n' "$GITHUB_RUN_ID" "$artifact" >> "$GITHUB_OUTPUT"
           elif [[ "$MAIN_SEED_RUN" =~ ^[1-9][0-9]*$ && "$MAIN_SEED_RUN" != "$GITHUB_RUN_ID" ]]; then
-            printf 'restore_run=%s\nrestore_name=%s\n' "$MAIN_SEED_RUN" "$main_artifact" >> "$GITHUB_OUTPUT"
+            seed_name="${MAIN_SEED_NAME:-$main_artifact}"
+            if [[ "$seed_name" == "$main_artifact" ||
+                  ( "$CACHE_PLATFORM" == hygon && "$seed_name" == hygon-native-host-cpu-cache-v2 ) ]]; then
+              printf 'restore_run=%s\nrestore_name=%s\n' "$MAIN_SEED_RUN" "$seed_name" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
           if [[ "$CACHE_PLATFORM" == hygon ]]; then
@@ -284,6 +294,20 @@ jobs:
             fi
           fi
 
+      # The optional producer can finish before this runner reaches the build.
+      - name: Check for this run's prepared Hygon cache
+        id: native-host-cpu-seed
+        if: >-
+          ${{ steps.native-host-cache.outcome == 'success' && inputs.platform == 'hygon' &&
+              github.run_attempt == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+              (inputs.checkout_repository || github.repository) == github.repository &&
+              (inputs.checkout_ref || github.sha) == github.workflow_sha }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 5s python .github/scripts/ci/find_native_host_cache_seeds.py --ready-hygon-cpu
+
       # A main seed may have been published since the plan queued this job.
       # Run the credentialed lookup from the caller workflow's own revision.
       - name: Check for a Native Host cache published while queued
@@ -291,6 +315,7 @@ jobs:
         if: >-
           ${{ steps.native-host-cache.outcome == 'success' &&
               github.run_attempt == 1 && steps.native-host-cache.outputs.restore_run == '' &&
+              steps.native-host-cpu-seed.outputs.restore_run == '' &&
               (inputs.checkout_repository || github.repository) == github.repository &&
               (inputs.checkout_ref || github.sha) == github.workflow_sha }}
         continue-on-error: true
@@ -306,13 +331,14 @@ jobs:
         id: native-host-cache-restore
         if: >-
           ${{ steps.native-host-cache.outcome == 'success' &&
-              (steps.native-host-cache.outputs.restore_run != '' || steps.native-host-late-seed.outputs.restore_run != '') }}
+              (steps.native-host-cpu-seed.outputs.restore_run != '' ||
+               steps.native-host-cache.outputs.restore_run != '' || steps.native-host-late-seed.outputs.restore_run != '') }}
         uses: actions/download-artifact@v4
         continue-on-error: true
         timeout-minutes: 2
         with:
-          name: ${{ steps.native-host-cache.outputs.restore_name || steps.native-host-late-seed.outputs.restore_name }}
-          run-id: ${{ steps.native-host-cache.outputs.restore_run || steps.native-host-late-seed.outputs.restore_run }}
+          name: ${{ steps.native-host-cpu-seed.outputs.restore_name || steps.native-host-cache.outputs.restore_name || steps.native-host-late-seed.outputs.restore_name }}
+          run-id: ${{ steps.native-host-cpu-seed.outputs.restore_run || steps.native-host-cache.outputs.restore_run || steps.native-host-late-seed.outputs.restore_run }}
           github-token: ${{ github.run_attempt == 1 && github.token || '' }}
           path: ${{ steps.native-host-cache.outputs.directory }}/restored
 
@@ -324,7 +350,17 @@ jobs:
         env:
           CACHE_DIR: ${{ steps.native-host-cache.outputs.directory }}/restored
           TORCH_FL_CI_IMAGE: ${{ needs.configuration.outputs.ci_image }}
-        run: python .github/scripts/native_host_ci_cache.py --verify "$CACHE_DIR"
+          CACHE_NAME: ${{ steps.native-host-cpu-seed.outputs.restore_name || steps.native-host-cache.outputs.restore_name || steps.native-host-late-seed.outputs.restore_name }}
+        run: |
+          set -euo pipefail
+          python .github/scripts/native_host_ci_cache.py --verify "$CACHE_DIR"
+          source=main
+          if (( GITHUB_RUN_ATTEMPT > 1 )); then
+            source=attempt
+          elif [[ "$CACHE_NAME" == hygon-native-host-cpu-cache-v2 ]]; then
+            source=cpu
+          fi
+          printf 'source=%s\n' "$source" >> "$GITHUB_OUTPUT"
 
       - name: Build wheel
         id: build
@@ -333,7 +369,7 @@ jobs:
           TORCH_FL_CI_NATIVE_HOST_CACHE: ${{ fromJSON(needs.configuration.outputs.integration_environment).TORCH_FL_CI_NATIVE_HOST_CACHE }}
           TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT: ${{ steps.native-host-cache.outcome == 'success' && '1' || '' }}
           TORCH_FL_CI_NATIVE_HOST_CACHE_DIR: ${{ steps.native-host-cache.outcome == 'success' && format('{0}/{1}', steps.native-host-cache.outputs.directory, steps.native-host-cache-verify.outcome == 'success' && 'restored' || 'fresh') || '' }}
-          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outcome == 'success' && (github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outputs.source || 'cold' }}
         run: |
           if [[ "$FLAGCICD_NATIVE_HOST_DEFAULT" == 1 ]]; then
             bash .github/scripts/build_native_hosts_ci.sh --build-default
@@ -429,7 +465,7 @@ jobs:
           TORCH_FL_CI_IMAGE: ${{ needs.configuration.outputs.ci_image }}
           TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT: ${{ steps.native-host-cache.outcome == 'success' && '1' || '' }}
           TORCH_FL_CI_NATIVE_HOST_CACHE_DIR: ${{ steps.native-host-cache.outcome == 'success' && format('{0}/{1}', steps.native-host-cache.outputs.directory, steps.native-host-cache-verify.outcome == 'success' && 'restored' || 'fresh') || '' }}
-          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outcome == 'success' && (github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outputs.source || 'cold' }}
           METAL_DEVICE_WRAPPER_TYPE: ${{ env.METAL_DEVICE_WRAPPER_TYPE }}
           TORCH_FL_MPS_HIGH_WATERMARK_RATIO: ${{ env.TORCH_FL_MPS_HIGH_WATERMARK_RATIO }}
           TORCH_FL_MPS_LOW_WATERMARK_RATIO: ${{ env.TORCH_FL_MPS_LOW_WATERMARK_RATIO }}

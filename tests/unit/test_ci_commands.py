@@ -78,6 +78,7 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
             "name": f"{vendor}-native-host-main-cache-v2",
             "created_at": f"2026-12-02T00:{date:02d}:00Z",
             "expired": False,
+            "digest": "sha256:" + "e" * 64,
             "workflow_run": {
                 "id": run_number,
                 "head_sha": SHA,
@@ -91,6 +92,7 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
     def run(run_number, **changes):
         return {
             "id": run_number,
+            "created_at": f"2026-12-02T00:{run_number:02d}:00Z",
             "head_sha": SHA,
             "event": "push",
             "head_branch": "main",
@@ -103,7 +105,7 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
     fork = artifact(6, 6)
     fork["workflow_run"]["head_repository_id"] = 789
     artifacts = [
-        artifact(1, 1),
+        artifact(1, 59),
         artifact(8, 8, expired=True),
         artifact(9, 9, name="hygon-native-host-cache-v2"),
         artifact(2, 2),
@@ -126,7 +128,10 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
         run(9),
         run(current_run),
     ]
+    cpu_name = NATIVE_HOST_SEEDS.HYGON_CPU_ARTIFACT
+    cpu_query = f"actions/artifacts?name={cpu_name}&per_page=30"
     requests = {
+        cpu_query: {"artifacts": [artifact(2, 30, name=cpu_name)]},
         "actions/artifacts?name=hygon-native-host-main-cache-v2&per_page=30": {
             "artifacts": artifacts,
         },
@@ -141,7 +146,10 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
     platforms = ["hygon", "thead", "ascend"]
     assert NATIVE_HOST_SEEDS.find_seeds(
         github.repo_api, repository_id, current_run, platforms
-    ) == {"hygon": "2", "thead": "6"}
+    ) == {
+        "hygon": {"run_id": "2", "name": "hygon-native-host-main-cache-v2"},
+        "thead": {"run_id": "6", "name": "thead-native-host-main-cache-v2"},
+    }
     assert (
         NATIVE_HOST_SEEDS.find_seeds(github.repo_api, 456, current_run, platforms) == {}
     )
@@ -155,6 +163,7 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
         "GITHUB_OUTPUT": str(tmp_path / "outputs"),
     }.items():
         monkeypatch.setenv(key, value)
+    requests[cpu_query]["artifacts"] = []
     requests_seen = []
 
     def http_get(request, *, timeout):
@@ -173,17 +182,74 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
     requests[artifact_query]["artifacts"] = []
     assert NATIVE_HOST_SEEDS.main(["--late-platform", "hygon"]) == 0
     assert (tmp_path / "outputs").read_text() == ""
-    assert requests_seen == [artifact_query]
+    assert requests_seen == [artifact_query, cpu_query]
 
     requests[artifact_query]["artifacts"] = artifacts
     requests_seen.clear()
     assert NATIVE_HOST_SEEDS.main(["--late-platform", "hygon"]) == 0
     assert requests_seen == [
         artifact_query,
+        cpu_query,
         "actions/workflows/ci.yml/runs?event=push&branch=main&per_page=50",
     ]
     assert (tmp_path / "outputs").read_text() == (
         "restore_run=2\nrestore_name=hygon-native-host-main-cache-v2\n"
+    )
+
+    # A newer main run can already have a CPU artifact while its hardware job
+    # is still queued. Ignore nominal entries until upload finalization.
+    requests[cpu_query]["artifacts"] = [
+        artifact(9, 15, name=cpu_name, digest=None),
+        artifact(8, 14, name=cpu_name, expired=True),
+        artifact(6, 13, name=cpu_name),
+    ]
+    (tmp_path / "outputs").write_text("")
+    assert NATIVE_HOST_SEEDS.main(["--late-platform", "hygon"]) == 0
+    assert (tmp_path / "outputs").read_text() == (
+        "restore_run=6\nrestore_name=hygon-native-host-cpu-cache-v2\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "changes, ready",
+    [
+        ({}, True),
+        ({"digest": None}, False),
+        ({"expired": True}, False),
+        ({"name": "hygon-native-host-main-cache-v2"}, False),
+        ({"workflow_run": {"id": 11}}, False),
+        ({"workflow_run": {"head_sha": "b" * 40}}, False),
+        ({"workflow_run": {"head_repository_id": 456}}, False),
+        ({"workflow_run": {"head_branch": "topic"}}, False),
+    ],
+)
+def test_same_run_hygon_prebuild_requires_a_finalized_matching_artifact(changes, ready):
+    artifact = {
+        "name": "hygon-native-host-cpu-cache-v2",
+        "expired": False,
+        "digest": "sha256:" + "f" * 64,
+        "workflow_run": {
+            "id": 10,
+            "head_sha": SHA,
+            "head_branch": "main",
+            "repository_id": 123,
+            "head_repository_id": 123,
+        },
+    }
+    artifact["workflow_run"].update(changes.get("workflow_run", {}))
+    artifact.update(
+        {key: value for key, value in changes.items() if key != "workflow_run"}
+    )
+
+    def repo_api(path):
+        assert path == (
+            "actions/runs/10/artifacts?name=hygon-native-host-cpu-cache-v2&per_page=20"
+        )
+        return {"artifacts": [artifact]}
+
+    seed = NATIVE_HOST_SEEDS.ready_hygon_cpu_seed(repo_api, 123, 10, SHA)
+    assert seed == (
+        {"run_id": "10", "name": "hygon-native-host-cpu-cache-v2"} if ready else None
     )
 
 

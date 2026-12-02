@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from urllib.request import Request, urlopen
 
@@ -14,6 +15,7 @@ from github_api import GitHub, GitHubError
 
 
 VENDORS = ("hygon", "thead")
+HYGON_CPU_ARTIFACT = "hygon-native-host-cpu-cache-v2"
 
 
 def artifact_name(vendor):
@@ -36,15 +38,22 @@ def runner_repo_api(path):
         raise GitHubError(f"GitHub artifact lookup failed ({error})") from error
 
 
-def seed_candidates(repo_api, repository_id, current_run, vendor):
-    name = artifact_name(vendor)
+def finalized(artifact):
+    return (
+        artifact["expired"] is False
+        and re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("digest") or "")
+        is not None
+    )
+
+
+def seed_candidates(repo_api, repository_id, current_run, name):
     artifacts = repo_api(f"actions/artifacts?name={name}&per_page=30")["artifacts"]
     candidates = []
     for artifact in artifacts:
         run = artifact.get("workflow_run") or {}
         if (
             artifact["name"] == name
-            and artifact["expired"] is False
+            and finalized(artifact)
             and isinstance(run.get("id"), int)
             and run["id"] > 0
             and run["id"] != current_run
@@ -61,20 +70,24 @@ def find_seeds(repo_api, repository_id, current_run, platforms):
     for vendor in VENDORS:
         if vendor not in platforms:
             continue
-        try:
-            entries = seed_candidates(repo_api, repository_id, current_run, vendor)
-        except (GitHubError, KeyError, TypeError, ValueError) as error:
-            print(f"::warning::Could not look up the main {vendor} cache ({error}).")
-            continue
-        if entries:
-            candidates[vendor] = entries
+        names = [artifact_name(vendor)]
+        if vendor == "hygon":
+            names.append(HYGON_CPU_ARTIFACT)
+        for name in names:
+            try:
+                entries = seed_candidates(repo_api, repository_id, current_run, name)
+            except (GitHubError, KeyError, TypeError, ValueError) as error:
+                print(f"::warning::Could not look up {name} ({error}).")
+                continue
+            if entries:
+                candidates.setdefault(vendor, []).extend(entries)
     if not candidates:
         return {}
     runs = repo_api("actions/workflows/ci.yml/runs?event=push&branch=main&per_page=50")[
         "workflow_runs"
     ]
-    main_shas = {
-        run["id"]: run["head_sha"]
+    main_runs = {
+        run["id"]: run
         for run in runs
         if run.get("event") == "push"
         and run.get("head_branch") == "main"
@@ -88,47 +101,91 @@ def find_seeds(repo_api, repository_id, current_run, platforms):
         usable = [
             artifact
             for artifact in entries
-            if artifact["workflow_run"]["id"] in main_shas
+            if artifact["workflow_run"]["id"] in main_runs
             and artifact["workflow_run"]["head_sha"]
-            == main_shas[artifact["workflow_run"]["id"]]
+            == main_runs[artifact["workflow_run"]["id"]]["head_sha"]
         ]
         if usable:
+            # An older hardware run can finish after a newer CPU producer. For
+            # the same run, prefer the completed wheel build's broader cache.
             latest = max(
-                usable, key=lambda artifact: (artifact["created_at"], artifact["id"])
+                usable,
+                key=lambda artifact: (
+                    main_runs[artifact["workflow_run"]["id"]]["created_at"],
+                    artifact["name"] == artifact_name(vendor),
+                    artifact["created_at"],
+                    artifact["id"],
+                ),
             )
-            seeds[vendor] = str(latest["workflow_run"]["id"])
+            seeds[vendor] = {
+                "run_id": str(latest["workflow_run"]["id"]),
+                "name": latest["name"],
+            }
     return seeds
+
+
+def ready_hygon_cpu_seed(repo_api, repository_id, run_id, head_sha):
+    artifacts = repo_api(
+        f"actions/runs/{run_id}/artifacts?name={HYGON_CPU_ARTIFACT}&per_page=20"
+    )["artifacts"]
+    for artifact in artifacts:
+        run = artifact.get("workflow_run") or {}
+        if (
+            artifact["name"] == HYGON_CPU_ARTIFACT
+            and finalized(artifact)
+            and run.get("id") == run_id
+            and run.get("repository_id") == repository_id
+            and run.get("head_repository_id") == repository_id
+            and run.get("head_branch") == "main"
+            and run.get("head_sha") == head_sha
+        ):
+            return {"run_id": str(run_id), "name": HYGON_CPU_ARTIFACT}
+    return None
+
+
+def write_restore(output, seed):
+    if seed:
+        output.write(f"restore_run={seed['run_id']}\nrestore_name={seed['name']}\n")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--late-platform", choices=VENDORS)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--late-platform", choices=VENDORS)
+    modes.add_argument("--ready-hygon-cpu", action="store_true")
     args = parser.parse_args(argv)
     try:
-        if args.late_platform:
-            repo_api = runner_repo_api
-            platforms = [args.late_platform]
-        else:
-            repo_api = GitHub(os.environ["GITHUB_REPOSITORY"]).repo_api
-            platforms = json.loads(os.environ["PLANNED_PLATFORMS"])
-        seeds = find_seeds(
-            repo_api,
-            int(os.environ["GITHUB_REPOSITORY_ID"]),
-            int(os.environ["GITHUB_RUN_ID"]),
-            platforms,
-        )
+        repository_id = int(os.environ["GITHUB_REPOSITORY_ID"])
+        current_run = int(os.environ["GITHUB_RUN_ID"])
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+            if args.ready_hygon_cpu:
+                seed = ready_hygon_cpu_seed(
+                    runner_repo_api,
+                    repository_id,
+                    current_run,
+                    os.environ["GITHUB_SHA"],
+                )
+                if seed:
+                    print(f"Using the Hygon CPU compiler cache from run {current_run}.")
+                    write_restore(output, seed)
+                return 0
+            if args.late_platform:
+                repo_api = runner_repo_api
+                platforms = [args.late_platform]
+            else:
+                repo_api = GitHub(os.environ["GITHUB_REPOSITORY"]).repo_api
+                platforms = json.loads(os.environ["PLANNED_PLATFORMS"])
+            seeds = find_seeds(repo_api, repository_id, current_run, platforms)
+            for vendor, seed in seeds.items():
+                print(
+                    f"Using {seed['name']} for {vendor} from main run {seed['run_id']}."
+                )
+            if args.late_platform:
+                write_restore(output, seeds.get(args.late_platform))
+            else:
+                output.write(f"seeds={json.dumps(seeds, separators=(',', ':'))}\n")
     except (GitHubError, KeyError, TypeError, ValueError) as error:
-        print(f"::warning::Could not look up the main Native Host caches ({error}).")
-        return 0
-    for vendor, run in seeds.items():
-        print(f"Using the {vendor} Native Host compiler cache from main run {run}.")
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-        if args.late_platform:
-            if args.late_platform in seeds:
-                output.write(f"restore_run={seeds[args.late_platform]}\n")
-                output.write(f"restore_name={artifact_name(args.late_platform)}\n")
-        else:
-            output.write(f"seed_runs={json.dumps(seeds, separators=(',', ':'))}\n")
+        print(f"::warning::Could not look up the Native Host caches ({error}).")
     return 0
 
 

@@ -1,0 +1,70 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Prepare the Hygon Native Host compiler cache
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    name: Prebuild Hygon CPython hosts on CPU
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Look up the previous main compiler snapshot
+        id: previous-cache
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 15s python3 .github/scripts/ci/find_native_host_cache_seeds.py --late-platform hygon
+      - name: Restore the previous compiler snapshot
+        if: steps.previous-cache.outputs.restore_run != ''
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          name: ${{ steps.previous-cache.outputs.restore_name }}
+          run-id: ${{ steps.previous-cache.outputs.restore_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/hygon-native-host/previous
+      - name: Restore the matching Ubuntu toolchain
+        id: toolchain-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ${{ runner.temp }}/hygon-cpu-toolchain.tar.zst
+          key: ${{ runner.os }}-${{ runner.arch }}-hygon-cpu-toolchain-${{ hashFiles('.github/scripts/install_hygon_cpu_toolchain.sh', '.github/scripts/prepare_hygon_cpu_cache.sh') }}
+      - name: Prepare and verify the Ubuntu toolchain
+        id: toolchain
+        run: bash .github/scripts/prepare_hygon_cpu_cache.sh toolchain
+      - name: Save the verified Ubuntu toolchain
+        if: steps.toolchain.outputs.toolchain_built == 'true' && steps.toolchain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ${{ runner.temp }}/hygon-cpu-toolchain.tar.zst
+          key: ${{ steps.toolchain-cache.outputs.cache-primary-key }}
+      - name: Compile and verify the Hygon cache
+        run: bash .github/scripts/prepare_hygon_cpu_cache.sh prebuild
+      - name: Publish the verified compiler snapshot
+        uses: actions/upload-artifact@v4
+        timeout-minutes: 2
+        with:
+          name: hygon-native-host-cpu-cache-v2
+          path: ${{ runner.temp }}/hygon-native-host/ready/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

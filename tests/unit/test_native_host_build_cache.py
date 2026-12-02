@@ -79,6 +79,7 @@ def test_hygon_cpython_prebuild_seals_only_completed_cache(
 def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     steps = integration_steps()
     prepare = next(step for step in steps if step.get("id") == "native-host-cache")
+    cpu = next(step for step in steps if step.get("id") == "native-host-cpu-seed")
     late = next(step for step in steps if step.get("id") == "native-host-late-seed")
     restore = next(
         step for step in steps if step.get("id") == "native-host-cache-restore"
@@ -96,6 +97,7 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
 
     assert (
         steps.index(prepare)
+        < steps.index(cpu)
         < steps.index(late)
         < steps.index(restore)
         < steps.index(verify)
@@ -112,6 +114,11 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert "inputs.platform == 'thead'" in prepare["if"]
     assert "TORCH_FL_CI_NATIVE_HOST_CACHE == '1'" in prepare["if"]
     assert "'native_host_build'" in prepare["if"]
+    assert "inputs.platform == 'hygon'" in cpu["if"]
+    assert "github.event_name == 'push'" in cpu["if"]
+    assert "github.ref == 'refs/heads/main'" in cpu["if"]
+    assert "(inputs.checkout_ref || github.sha) == github.workflow_sha" in cpu["if"]
+    assert "steps.native-host-cpu-seed.outputs.restore_run == ''" in late["if"]
     assert "github.run_attempt == 1" in late["if"]
     assert "steps.native-host-cache.outputs.restore_run == ''" in late["if"]
     assert "(inputs.checkout_ref || github.sha) == github.workflow_sha" in late["if"]
@@ -119,7 +126,11 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
         "(inputs.checkout_repository || github.repository) == github.repository"
         in late["if"]
     )
-    for first_or_late in ("native-host-cache", "native-host-late-seed"):
+    for first_or_late in (
+        "native-host-cache",
+        "native-host-late-seed",
+        "native-host-cpu-seed",
+    ):
         assert f"steps.{first_or_late}.outputs.restore_run != ''" in restore["if"]
         assert f"steps.{first_or_late}.outputs.restore_run" in restore["with"]["run-id"]
         assert f"steps.{first_or_late}.outputs.restore_name" in restore["with"]["name"]
@@ -139,7 +150,22 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert "!cancelled()" in eligibility["if"]
     assert "!cancelled()" in save["if"]
     assert "steps.native-host-cache-ready.outputs.path != ''" in save["if"]
-    assert all(step["continue-on-error"] for step in (late, restore, verify, save))
+    assert all(step["continue-on-error"] for step in (cpu, late, restore, verify, save))
+
+
+def test_hygon_cpu_prebuild_never_blocks_hardware_or_parity():
+    main = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    job = main["hygon-cpu-prebuild"]
+    assert job["needs"] == "resolve-checkout"
+    assert "github.event_name == 'push'" in job["if"]
+    assert "github.ref == 'refs/heads/main'" in job["if"]
+    assert "github.run_attempt == 1" in job["if"]
+    for existing in ("discover-platforms", "platform-pipeline", "ci-complete"):
+        assert "hygon-cpu-prebuild" not in main[existing]["needs"]
+    recipe = yaml.safe_load((ROOT / job["uses"]).read_text())["jobs"]["prepare"]
+    assert recipe["runs-on"] == "ubuntu-24.04"
+    assert recipe["continue-on-error"] is True
+    assert recipe["steps"][-1]["with"]["name"] == "hygon-native-host-cpu-cache-v2"
 
 
 @pytest.mark.parametrize("vendor", ["hygon", "thead"])

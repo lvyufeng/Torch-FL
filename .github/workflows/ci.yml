@@ -161,6 +161,16 @@ jobs:
     secrets:
       GH_TOKEN: ${{ github.token }}
 
+  # Compile CPU-only parts while the hosted checks and hardware queue advance.
+  # The hardware matrix and parity verdict do not depend on this job.
+  hygon-cpu-prebuild:
+    name: Prepare Hygon Native Host before hardware
+    needs: resolve-checkout
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.run_attempt == 1 && needs.resolve-checkout.outputs.ref == github.sha }}
+    uses: ./.github/workflows/prepare-hygon-native-host-cache.yml
+
   discover-platforms:
     name: Discover platforms
     needs: [resolve-checkout, lint, agnostic-checks, codegen-checks, case-gap-issues]
@@ -170,7 +180,7 @@ jobs:
       platforms: ${{ steps.detect.outputs.platforms }}
       context: ${{ steps.detect.outputs.context }}
       plan_artifact: ${{ steps.detect.outputs.artifact_name }}
-      native_host_seed_runs: ${{ steps.native-host-seeds.outputs.seed_runs }}
+      native_host_seeds: ${{ steps.native-host-seeds.outputs.seeds }}
     steps:
       - name: Checkout trusted plan code
         uses: actions/checkout@v4
@@ -242,7 +252,8 @@ jobs:
       checkout_ref: ${{ needs.resolve-checkout.outputs.ref }}
       execution_plan_artifact: ${{ needs.discover-platforms.outputs.plan_artifact || 'missing-required-execution-plan' }}
       execution_plan_context: ${{ needs.discover-platforms.outputs.context }}
-      native_host_seed_run: ${{ fromJSON(needs.discover-platforms.outputs.native_host_seed_runs || '{}')[matrix.platform] || '' }}
+      native_host_seed_run: ${{ fromJSON(needs.discover-platforms.outputs.native_host_seeds || '{}')[matrix.platform].run_id || '' }}
+      native_host_seed_name: ${{ fromJSON(needs.discover-platforms.outputs.native_host_seeds || '{}')[matrix.platform].name || '' }}
 
   # Single required-check gate for branch protection.
   ci-complete:
