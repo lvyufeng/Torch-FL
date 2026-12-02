@@ -5,14 +5,20 @@
 """Prefetch original CPU and accelerator release wheels and verify delivery."""
 
 import argparse
+import base64
 import hashlib
+from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit
+from urllib.request import urlopen
 
 
 TRANSIENT_DOWNLOAD_ERROR = re.compile(
@@ -147,15 +153,78 @@ def download(
     return record
 
 
+class WheelLink(HTMLParser):
+    def __init__(self, filename):
+        super().__init__()
+        self.filename = filename
+        self.href = None
+
+    def handle_starttag(self, tag, attrs):
+        href = dict(attrs).get("href") if tag == "a" else None
+        if href and unquote(urlsplit(href).path.rsplit("/", 1)[-1]) == self.filename:
+            self.href = href
+
+
+def fetch_exact_wheel(index_url, destination):
+    name = destination.name.split("-", 1)[0]
+    project = re.sub(r"[-_.]+", "-", name).lower()
+    index = f"{index_url.rstrip('/')}/{project}/"
+    link = WheelLink(destination.name)
+    with urlopen(index, timeout=20) as response:
+        link.feed(response.read().decode("utf-8"))
+        index = response.url
+    if link.href is None:
+        raise ValueError(
+            f"The published wheel is absent from its index: {destination.name}"
+        )
+    url = urldefrag(urljoin(index, link.href)).url
+    if urlsplit(url).scheme != "https":
+        raise ValueError(f"Published wheel URL requires HTTPS: {destination.name}")
+    print(f"Fetching the exact published wheel {destination.name}", flush=True)
+    with urlopen(url, timeout=30) as response, destination.open("wb") as output:
+        shutil.copyfileobj(response, output, length=1024 * 1024)
+
+
+def recover(directory, partial, manifest, manifest_sha, index_url, release_wheels):
+    if hashlib.sha256(manifest).hexdigest() != manifest_sha:
+        raise ValueError(
+            "Recovery manifest differs from the hosted Ascend wheel cohort"
+        )
+    record = json.loads(manifest)
+    if record.get("schema_version") != 1 or record["index_url"] != index_url:
+        raise ValueError(
+            "Recovery manifest does not describe the requested wheel index"
+        )
+    directory.mkdir()
+    indexes = {wheel: index for _, _, index, wheel, _ in release_wheels}
+    for name, checksum in record["files"].items():
+        if not name.endswith(".whl") or Path(name).name != name:
+            raise ValueError(f"Invalid published wheel filename: {name}")
+        source = partial / name
+        destination = directory / name
+        if source.is_file() and not source.is_symlink():
+            shutil.copyfile(source, destination)
+            if digest(destination) == checksum:
+                print(f"Reusing the complete artifact wheel {name}", flush=True)
+                continue
+        fetch_exact_wheel(indexes.get(name, index_url), destination)
+        if digest(destination) != checksum:
+            raise ValueError(f"Recovered wheel differs from the hosted release: {name}")
+    (directory / "cohort.json").write_bytes(manifest)
+    return record
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["download", "verify"])
+    parser.add_argument("action", choices=["download", "recover", "verify"])
     parser.add_argument("--directory", type=Path, required=True)
-    parser.add_argument("--version", required=True)
+    parser.add_argument("--version")
     parser.add_argument("--index-url", required=True)
-    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--sha256")
     parser.add_argument("--python-version")
     parser.add_argument("--torch-wheel")
+    parser.add_argument("--cohort-sha256")
+    parser.add_argument("--partial-directory", type=Path)
     parser.add_argument(
         "--release-wheel",
         action="append",
@@ -171,6 +240,8 @@ def main():
         metavar=("WHEEL", "SHA256"),
     )
     args = parser.parse_args()
+    if args.action != "recover" and (not args.version or not args.sha256):
+        parser.error("download and verify require --version and --sha256")
     if args.action == "download":
         if not args.python_version or not args.torch_wheel:
             parser.error("download requires --python-version and --torch-wheel")
@@ -181,6 +252,18 @@ def main():
             args.index_url,
             args.torch_wheel,
             args.sha256,
+            args.release_wheel,
+        )
+    elif args.action == "recover":
+        if not args.cohort_sha256 or not args.partial_directory:
+            parser.error("recover requires --cohort-sha256 and --partial-directory")
+        manifest = base64.b64decode(os.environ["ASCEND_COHORT_MANIFEST"], validate=True)
+        record = recover(
+            args.directory,
+            args.partial_directory,
+            manifest,
+            args.cohort_sha256,
+            args.index_url,
             args.release_wheel,
         )
     else:

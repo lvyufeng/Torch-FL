@@ -200,8 +200,8 @@ jobs:
           directory="$(mktemp -d "$RUNNER_TEMP/published-wheels.XXXXXX")"
           cache_root="$(dirname "${RUNNER_WORKSPACE:-${GITHUB_WORKSPACE}/..}")/.torch-fl-ascend-wheelhouse"
           mkdir "$directory/initial" "$directory/retry"
-          printf 'path=%s/initial\nretry-path=%s/retry\ncache-root=%s\n' \
-            "$directory" "$directory" "$cache_root" >> "$GITHUB_OUTPUT"
+          printf 'path=%s/initial\nretry-path=%s/retry\nrecovery-path=%s/recovered\ncache-root=%s\n' \
+            "$directory" "$directory" "$directory" "$cache_root" >> "$GITHUB_OUTPUT"
           cache_tool=.github/scripts/cache_ascend_wheelhouse.py
           if [[ -f "$cache_tool" ]] && python3 "$cache_tool" restore \
             --directory "$directory/cached" --cache-root "$cache_root" --cohort-sha256 "$COHORT_SHA256"; then
@@ -218,6 +218,26 @@ jobs:
           name: ${{ needs.cpu-torch.outputs.artifact_name }}
           path: ${{ steps.wheelhouse.outputs.path }}
 
+      # A short or stalled artifact read can leave complete wheels on disk.
+      # Recover missing files from their original indexes using the hosted manifest.
+      - name: Recover published wheels from their pinned indexes
+        id: recover-wheels
+        if: >-
+          needs.cpu-torch.outputs.cohort_manifest != '' &&
+          steps.wheelhouse.outputs.cached-path == '' &&
+          steps.receive-wheels.outputs.download-path == ''
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          ASCEND_COHORT_MANIFEST: ${{ needs.cpu-torch.outputs.cohort_manifest }}
+          COHORT_SHA256: ${{ needs.cpu-torch.outputs.cohort_sha256 }}
+          PARTIAL_PATH: ${{ steps.wheelhouse.outputs.path }}
+          RECOVERY_PATH: ${{ steps.wheelhouse.outputs.recovery-path }}
+        run: |
+          if [[ -f .github/scripts/recover_ascend_wheelhouse.sh ]]; then
+            bash .github/scripts/recover_ascend_wheelhouse.sh
+          fi
+
       # The action has exited successfully before extraction finished on Ascend.
       # Its download-path output is set only after it awaits all downloads.
       - name: Retry unfinished published-wheel download
@@ -225,7 +245,8 @@ jobs:
         if: >-
           needs.cpu-torch.outputs.artifact_name != '' &&
           steps.wheelhouse.outputs.cached-path == '' &&
-          steps.receive-wheels.outputs.download-path == ''
+          steps.receive-wheels.outputs.download-path == '' &&
+          steps.recover-wheels.outputs.path == ''
         uses: actions/download-artifact@v4
         timeout-minutes: 15
         with:
@@ -241,7 +262,7 @@ jobs:
           CACHED_WHEELHOUSE: ${{ steps.wheelhouse.outputs.cached-path }}
           WHEELHOUSE_PATH: >-
             ${{ steps.wheelhouse.outputs.cached-path || steps.receive-wheels.outputs.download-path ||
-              steps.retry-wheels.outputs.download-path }}
+              steps.recover-wheels.outputs.path || steps.retry-wheels.outputs.download-path }}
         run: |
           set -euo pipefail
           if [[ -z "$WHEELHOUSE_PATH" ]]; then

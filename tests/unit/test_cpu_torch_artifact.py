@@ -5,6 +5,7 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -344,11 +345,17 @@ def test_only_ascend_prefetches_and_other_hardware_lanes_still_run(workflow, job
     setup = next(
         step for step in steps if "TORCH_FL_CPU_TORCH_WHEELHOUSE" in step.get("env", {})
     )
-    receive, retry, verify = (
+    receive, recover, retry, verify = (
         next(step for step in delivery if step["id"] == step_id)
-        for step_id in ("receive-wheels", "retry-wheels", "verify-wheelhouse")
+        for step_id in (
+            "receive-wheels",
+            "recover-wheels",
+            "retry-wheels",
+            "verify-wheelhouse",
+        )
     )
-    assert steps.index(receive) < steps.index(retry) < steps.index(verify)
+    assert steps.index(receive) < steps.index(recover) < steps.index(retry)
+    assert steps.index(retry) < steps.index(verify)
     assert steps.index(verify) < steps.index(setup)
     assert receive["uses"] == retry["uses"] == "actions/download-artifact@v4"
     assert receive["with"]["name"] == retry["with"]["name"]
@@ -360,10 +367,24 @@ def test_only_ascend_prefetches_and_other_hardware_lanes_still_run(workflow, job
         "needs.cpu-torch.outputs.artifact_name != '' && "
         "steps.wheelhouse.outputs.cached-path == ''"
     )
+    assert recover["if"] == (
+        "needs.cpu-torch.outputs.cohort_manifest != '' && "
+        "steps.wheelhouse.outputs.cached-path == '' && "
+        "steps.receive-wheels.outputs.download-path == ''"
+    )
+    assert recover["continue-on-error"] is True
+    assert recover["env"]["ASCEND_COHORT_MANIFEST"] == (
+        "${{ needs.cpu-torch.outputs.cohort_manifest }}"
+    )
+    assert recover["env"]["PARTIAL_PATH"] == "${{ steps.wheelhouse.outputs.path }}"
+    assert recover["env"]["RECOVERY_PATH"] == (
+        "${{ steps.wheelhouse.outputs.recovery-path }}"
+    )
     assert retry["if"] == (
         "needs.cpu-torch.outputs.artifact_name != '' && "
         "steps.wheelhouse.outputs.cached-path == '' && "
-        "steps.receive-wheels.outputs.download-path == ''"
+        "steps.receive-wheels.outputs.download-path == '' && "
+        "steps.recover-wheels.outputs.path == ''"
     )
     assert verify["if"] == "needs.cpu-torch.result == 'success'"
     assert verify["env"]["WHEELHOUSE_PATH"].split() == [
@@ -371,6 +392,8 @@ def test_only_ascend_prefetches_and_other_hardware_lanes_still_run(workflow, job
         "steps.wheelhouse.outputs.cached-path",
         "||",
         "steps.receive-wheels.outputs.download-path",
+        "||",
+        "steps.recover-wheels.outputs.path",
         "||",
         "steps.retry-wheels.outputs.download-path",
         "}}",
@@ -418,12 +441,82 @@ def test_cold_delivery_keeps_both_download_attempts_isolated(tmp_path, workflow,
         initial, retry = Path(paths["path"]), Path(paths["retry-path"])
         assert initial.parent == retry.parent
         assert initial.parent.parent == tmp_path
+        recovery = Path(paths["recovery-path"])
+        assert recovery.parent == initial.parent
+        assert not recovery.exists()
         for path in (initial, retry):
             assert list(path.iterdir()) == []
             (path / "partial.whl").touch()
             directories.append(path)
     assert len(set(directories)) == 4
     assert (old / "old-release.whl").read_bytes() == b"previous cohort"
+
+
+@pytest.mark.parametrize("damage", [None, "manifest", "published-wheel"])
+def test_recovery_uses_the_hosted_manifest_and_keeps_complete_wheels(
+    tmp_path, monkeypatch, damage
+):
+    hosted = tmp_path / "hosted"
+    hosted.mkdir()
+    torch_hash = _cohort(hosted)
+    manifest = (hosted / "cohort.json").read_bytes()
+    manifest_hash = hashlib.sha256(manifest).hexdigest()
+    if damage == "manifest":
+        manifest_hash = "0" * 64
+    partial = tmp_path / "partial"
+    partial.mkdir()
+    (partial / TORCH).write_bytes((hosted / TORCH).read_bytes())
+    dependency = "dependency-1-py3-none-any.whl"
+    (partial / dependency).write_bytes(b"truncated")
+    (partial / "unrelated-1-py3-none-any.whl").touch()
+    current = tmp_path / "recovered"
+    requested = []
+
+    def fake_fetch(index, destination):
+        requested.append((index, destination.name))
+        data = b"unexpected" if damage == "published-wheel" else b"dep"
+        destination.write_bytes(data)
+
+    monkeypatch.setattr(CPU, "fetch_exact_wheel", fake_fetch)
+    if damage:
+        with pytest.raises(ValueError, match="differs"):
+            CPU.recover(current, partial, manifest, manifest_hash, INDEX, ())
+        assert not (current / "cohort.json").exists()
+        if damage == "manifest":
+            assert not requested
+    else:
+        CPU.recover(current, partial, manifest, manifest_hash, INDEX, ())
+        assert requested == [(INDEX, dependency)]
+        assert (current / "cohort.json").read_bytes() == manifest
+        assert CPU.verify(current, VERSION, torch_hash, INDEX)["torch_wheel"] == TORCH
+        assert (partial / dependency).read_bytes() == b"truncated"
+
+
+def test_recovery_resolves_only_the_exact_published_wheel(tmp_path, monkeypatch):
+    target = tmp_path / TORCH
+    index = INDEX + "/torch/"
+    expected = "https://download.pytorch.org/whl/cpu/" + TORCH.replace("+", "%2B")
+    requested = []
+
+    def fake_open(url, *, timeout):
+        requested.append(url)
+        if url == index:
+            stream = io.BytesIO(
+                (
+                    '<a href="../torch-4.0.0-py3-none-any.whl">something newer</a>'
+                    f'<a href="../{TORCH.replace("+", "%2B")}#sha256=123">expected</a>'
+                ).encode()
+            )
+        else:
+            assert url == expected
+            stream = io.BytesIO(b"published content")
+        stream.url = url
+        return stream
+
+    monkeypatch.setattr(CPU, "urlopen", fake_open)
+    CPU.fetch_exact_wheel(INDEX, target)
+    assert requested == [index, expected]
+    assert target.read_bytes() == b"published content"
 
 
 def _cache_cli(action, directory, cache_root, digest):

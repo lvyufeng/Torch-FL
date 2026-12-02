@@ -43,9 +43,12 @@ Ascend integration and release builds receive the same pinned CPU Torch and
 vendor wheel cohort from their hosted prefetch job. The hosted manifest digest
 identifies the full cohort, including Torch dependencies. A runner may restore
 a verified copy from its work volume into a fresh job directory. A miss uses the
-hosted artifact and retries once if the first download lacks its completion
-output. Provisioning starts after verifying the manifest, files and published
-checksums. The runner keeps one complete cohort for its next job.
+hosted artifact. If that transfer lacks a completion path, recovery uses the
+hosted manifest to copy complete wheels into a fresh directory and fetches
+missing or truncated wheels by exact filename from their published indexes.
+An unsuccessful recovery can still retry the hosted artifact. Provisioning
+starts after verifying the manifest, files and published checksums. The runner
+keeps one complete cohort for its next job.
 
 Platform jobs run in parallel. Within each job, groups run in manifest order
 by default. On Hygon, the native wheel build starts alongside the integration
