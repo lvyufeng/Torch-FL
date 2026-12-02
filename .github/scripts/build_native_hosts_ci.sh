@@ -66,8 +66,9 @@ cython_args=()
 if [[ "${1:-}" == --test-install && (
       ( "${FLAGCICD_HYGON_OVERLAP_NATIVE_HOST:-0}" == 1 &&
         ( "$FLAGOS_ACCELERATOR" == hygon || "$FLAGOS_ACCELERATOR" == dcu ) ) ||
-      ( "${FLAGCICD_THEAD_OVERLAP_NATIVE_HOST:-0}" == 1 &&
-        ( "$FLAGOS_ACCELERATOR" == thead || "$FLAGOS_ACCELERATOR" == ppu ) )
+      ( "${FLAGCICD_EARLY_NATIVE_HOST_BUILD:-0}" == 1 &&
+        ( "$FLAGOS_ACCELERATOR" == metax || "$FLAGOS_ACCELERATOR" == thead ||
+          "$FLAGOS_ACCELERATOR" == ppu ) )
     ) ]]; then
   # Ordinary test interpreters still use the shared venv and compiler caches.
   cython_args=(--target "$build_source/.build-deps")

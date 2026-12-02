@@ -368,8 +368,10 @@ def test_hygon_overlaps_one_build_and_joins_at_the_wheel_consumer(tmp_path):
 
 
 @pytest.mark.parametrize("include_profiler", [True, False])
-def test_thead_starts_the_wheel_at_first_group_and_joins_before_profiling(
+@pytest.mark.parametrize("platform", ["metax", "thead"])
+def test_early_wheel_build_starts_at_first_group_and_joins_before_profiling(
     include_profiler,
+    platform,
 ):
     ids = ["environment", "ordinary"]
     if include_profiler:
@@ -400,7 +402,7 @@ def test_thead_starts_the_wheel_at_first_group_and_joins_before_profiling(
 
     _RUNNER.run_groups(
         [{"group_id": group} for group in ids],
-        {"REPORT_PLATFORM": "thead", "FLAGCICD_THEAD_OVERLAP_NATIVE_HOST": "1"},
+        {"REPORT_PLATFORM": platform, "FLAGCICD_EARLY_NATIVE_HOST_BUILD": "1"},
         run_group,
     )
     assert seen.count("native_host_build") == 1
@@ -485,7 +487,7 @@ def test_integration_runner_preserves_serial_plans(platform, enabled, ids):
         {
             "REPORT_PLATFORM": platform,
             "FLAGCICD_HYGON_OVERLAP_NATIVE_HOST": enabled,
-            "FLAGCICD_THEAD_OVERLAP_NATIVE_HOST": enabled,
+            "FLAGCICD_EARLY_NATIVE_HOST_BUILD": enabled,
         },
         seen.append,
     )

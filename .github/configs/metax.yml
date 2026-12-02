@@ -60,6 +60,7 @@ container_volumes: []
 # silently.
 integration_environment:
   TORCH_ALLOW_TF32_CUBLAS_OVERRIDE: "0"
+  FLAGCICD_EARLY_NATIVE_HOST_BUILD: "1"
 
 container_options: >-
   --privileged

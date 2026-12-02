@@ -470,10 +470,19 @@ def test_native_metax_rejects_staged_vendor_libtorch(
         command._build_native_hosts()
 
 
-@pytest.mark.parametrize("vendor", ["metax", "ascend", "hygon", "thead"])
+@pytest.mark.parametrize(
+    ("vendor", "overlap"),
+    [
+        ("metax", False),
+        ("metax", True),
+        ("ascend", False),
+        ("hygon", True),
+        ("thead", True),
+    ],
+)
 @pytest.mark.parametrize("different_owner", [False, True])
 def test_native_host_ci_build_excludes_the_default_build(
-    tmp_path, clean_kernel_env, vendor, different_owner
+    tmp_path, clean_kernel_env, vendor, overlap, different_owner
 ):
     if shutil.which("git") is None or shutil.which("bash") is None:
         pytest.skip("the CI build script requires Git and Bash")
@@ -520,7 +529,8 @@ def test_native_host_ci_build_excludes_the_default_build(
         f"#!{sys.executable}\n"
         "import hashlib, json, os, sys, zipfile\n"
         "from pathlib import Path\n"
-        "overlap = os.environ['FLAGOS_ACCELERATOR'] in ('hygon', 'thead')\n"
+        "overlap = any(os.environ[key] == '1' for key in (\n"
+        "    'FLAGCICD_HYGON_OVERLAP_NATIVE_HOST', 'FLAGCICD_EARLY_NATIVE_HOST_BUILD'))\n"
         "if sys.argv[-1] == 'Cython==3.2.4' and overlap:\n"
         "    target = Path(sys.argv[sys.argv.index('--target') + 1])\n"
         "    assert target.parent == Path.cwd()\n"
@@ -585,7 +595,6 @@ def test_native_host_ci_build_excludes_the_default_build(
         assert "dubious ownership" in ownership_check.stderr
     else:
         assert ownership_check.returncode == 0
-    overlap = vendor in ("hygon", "thead")
     result = subprocess.run(
         [
             "bash",
@@ -598,7 +607,9 @@ def test_native_host_ci_build_excludes_the_default_build(
             "RUNNER_TEMP": str(runner_temp),
             "FLAGOS_ACCELERATOR": vendor,
             "FLAGCICD_HYGON_OVERLAP_NATIVE_HOST": "1" if vendor == "hygon" else "0",
-            "FLAGCICD_THEAD_OVERLAP_NATIVE_HOST": "1" if vendor == "thead" else "0",
+            "FLAGCICD_EARLY_NATIVE_HOST_BUILD": "1"
+            if overlap and vendor in {"metax", "thead"}
+            else "0",
             "FLAGOS_BUILD_JOBS": "3",
             "FLAGOS_VENDOR_TORCH_LIB": str(workspace / "torch_fl/lib_metax"),
             "PATH": str(tools) + os.pathsep + os.environ["PATH"],

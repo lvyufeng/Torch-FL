@@ -434,9 +434,9 @@ def run_groups(records, environment, run_group, workdir=None):
         platform == "hygon"
         and environment.get("FLAGCICD_HYGON_OVERLAP_NATIVE_HOST") == "1"
     )
-    thead_overlap = (
-        platform == "thead"
-        and environment.get("FLAGCICD_THEAD_OVERLAP_NATIVE_HOST") == "1"
+    early_overlap = (
+        platform in {"metax", "thead"}
+        and environment.get("FLAGCICD_EARLY_NATIVE_HOST_BUILD") == "1"
     )
     if hygon_overlap and environment.get("FLAGCICD_HYGON_PARALLEL_GROUPS") == "1":
         from run_hygon_integration_groups import run_hygon_groups
@@ -446,15 +446,15 @@ def run_groups(records, environment, run_group, workdir=None):
 
     positions = {record["group_id"]: i for i, record in enumerate(records)}
     build = positions.get("native_host_build", -1)
-    if thead_overlap:
-        # Finish compiler work before measuring the long profiler capture.
+    if early_overlap:
+        # Finish compiler work before the profiler captures device activity.
         start = 0
         join = min(positions.get("profiler_contract", build), build)
     else:
         # A missing Hygon anchor leaves no overlap window in a partial plan.
         start = positions.get("flaggems_python_override", len(records)) + 1
         join = build
-    if not (hygon_overlap or thead_overlap) or start >= join:
+    if not (hygon_overlap or early_overlap) or start >= join:
         for index in range(len(records)):
             run_group(index)
         return
