@@ -3,10 +3,12 @@
 
 """Select published Native Host compiler caches from pushes to main."""
 
+import argparse
 import json
 import os
 from pathlib import Path
 import sys
+from urllib.request import Request, urlopen
 
 from github_api import GitHub, GitHubError
 
@@ -14,11 +16,29 @@ from github_api import GitHub, GitHubError
 VENDORS = ("hygon", "thead")
 
 
-def seed_candidates(github, repository_id, current_run, vendor):
-    name = f"{vendor}-native-host-main-cache-v2"
-    artifacts = github.repo_api(f"actions/artifacts?name={name}&per_page=30")[
-        "artifacts"
-    ]
+def artifact_name(vendor):
+    return f"{vendor}-native-host-main-cache-v2"
+
+
+def runner_repo_api(path):
+    # The integration images have Python but do not ship the GitHub CLI.
+    root = os.environ["GITHUB_API_URL"].rstrip("/")
+    repository = os.environ["GITHUB_REPOSITORY"]
+    request = Request(
+        f"{root}/repos/{repository}/{path}",
+        headers={"Accept": "application/vnd.github+json"},
+    )
+    request.add_unredirected_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
+    try:
+        with urlopen(request, timeout=3) as response:
+            return json.load(response)
+    except (OSError, ValueError) as error:
+        raise GitHubError(f"GitHub artifact lookup failed ({error})") from error
+
+
+def seed_candidates(repo_api, repository_id, current_run, vendor):
+    name = artifact_name(vendor)
+    artifacts = repo_api(f"actions/artifacts?name={name}&per_page=30")["artifacts"]
     candidates = []
     for artifact in artifacts:
         run = artifact.get("workflow_run") or {}
@@ -36,13 +56,13 @@ def seed_candidates(github, repository_id, current_run, vendor):
     return candidates
 
 
-def find_seeds(github, repository_id, current_run, platforms):
+def find_seeds(repo_api, repository_id, current_run, platforms):
     candidates = {}
     for vendor in VENDORS:
         if vendor not in platforms:
             continue
         try:
-            entries = seed_candidates(github, repository_id, current_run, vendor)
+            entries = seed_candidates(repo_api, repository_id, current_run, vendor)
         except (GitHubError, KeyError, TypeError, ValueError) as error:
             print(f"::warning::Could not look up the main {vendor} cache ({error}).")
             continue
@@ -50,9 +70,9 @@ def find_seeds(github, repository_id, current_run, platforms):
             candidates[vendor] = entries
     if not candidates:
         return {}
-    runs = github.repo_api(
-        "actions/workflows/ci.yml/runs?event=push&branch=main&per_page=50"
-    )["workflow_runs"]
+    runs = repo_api("actions/workflows/ci.yml/runs?event=push&branch=main&per_page=50")[
+        "workflow_runs"
+    ]
     main_shas = {
         run["id"]: run["head_sha"]
         for run in runs
@@ -80,13 +100,22 @@ def find_seeds(github, repository_id, current_run, platforms):
     return seeds
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--late-platform", choices=VENDORS)
+    args = parser.parse_args(argv)
     try:
+        if args.late_platform:
+            repo_api = runner_repo_api
+            platforms = [args.late_platform]
+        else:
+            repo_api = GitHub(os.environ["GITHUB_REPOSITORY"]).repo_api
+            platforms = json.loads(os.environ["PLANNED_PLATFORMS"])
         seeds = find_seeds(
-            GitHub(os.environ["GITHUB_REPOSITORY"]),
+            repo_api,
             int(os.environ["GITHUB_REPOSITORY_ID"]),
             int(os.environ["GITHUB_RUN_ID"]),
-            json.loads(os.environ["PLANNED_PLATFORMS"]),
+            platforms,
         )
     except (GitHubError, KeyError, TypeError, ValueError) as error:
         print(f"::warning::Could not look up the main Native Host caches ({error}).")
@@ -94,7 +123,12 @@ def main():
     for vendor, run in seeds.items():
         print(f"Using the {vendor} Native Host compiler cache from main run {run}.")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-        output.write(f"seed_runs={json.dumps(seeds, separators=(',', ':'))}\n")
+        if args.late_platform:
+            if args.late_platform in seeds:
+                output.write(f"restore_run={seeds[args.late_platform]}\n")
+                output.write(f"restore_name={artifact_name(args.late_platform)}\n")
+        else:
+            output.write(f"seed_runs={json.dumps(seeds, separators=(',', ':'))}\n")
     return 0
 
 

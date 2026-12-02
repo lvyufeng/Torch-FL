@@ -16,6 +16,7 @@
 
 import copy
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -64,7 +65,9 @@ RUN_EVENT = {
 }
 
 
-def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(monkeypatch):
+def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(
+    monkeypatch, tmp_path
+):
     github = API.GitHub(REPOSITORY)
     repository_id = 123
     current_run = 10
@@ -137,9 +140,51 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(monkey
     monkeypatch.setattr(github, "repo_api", requests.__getitem__)
     platforms = ["hygon", "thead", "ascend"]
     assert NATIVE_HOST_SEEDS.find_seeds(
-        github, repository_id, current_run, platforms
+        github.repo_api, repository_id, current_run, platforms
     ) == {"hygon": "2", "thead": "6"}
-    assert NATIVE_HOST_SEEDS.find_seeds(github, 456, current_run, platforms) == {}
+    assert (
+        NATIVE_HOST_SEEDS.find_seeds(github.repo_api, 456, current_run, platforms) == {}
+    )
+
+    for key, value in {
+        "GITHUB_REPOSITORY": REPOSITORY,
+        "GITHUB_API_URL": "https://api.example.test",
+        "GITHUB_REPOSITORY_ID": str(repository_id),
+        "GITHUB_RUN_ID": str(current_run),
+        "GH_TOKEN": "read-token",
+        "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+    }.items():
+        monkeypatch.setenv(key, value)
+    requests_seen = []
+
+    def http_get(request, *, timeout):
+        assert timeout == 3
+        assert request.get_header("Authorization") == "Bearer read-token"
+        path = request.full_url.removeprefix(
+            f"https://api.example.test/repos/{REPOSITORY}/"
+        )
+        requests_seen.append(path)
+        return io.StringIO(json.dumps(requests[path]))
+
+    monkeypatch.setattr(NATIVE_HOST_SEEDS, "urlopen", http_get)
+    artifact_query = (
+        "actions/artifacts?name=hygon-native-host-main-cache-v2&per_page=30"
+    )
+    requests[artifact_query]["artifacts"] = []
+    assert NATIVE_HOST_SEEDS.main(["--late-platform", "hygon"]) == 0
+    assert (tmp_path / "outputs").read_text() == ""
+    assert requests_seen == [artifact_query]
+
+    requests[artifact_query]["artifacts"] = artifacts
+    requests_seen.clear()
+    assert NATIVE_HOST_SEEDS.main(["--late-platform", "hygon"]) == 0
+    assert requests_seen == [
+        artifact_query,
+        "actions/workflows/ci.yml/runs?event=push&branch=main&per_page=50",
+    ]
+    assert (tmp_path / "outputs").read_text() == (
+        "restore_run=2\nrestore_name=hygon-native-host-main-cache-v2\n"
+    )
 
 
 class FakeGitHub:

@@ -39,6 +39,8 @@ objects alongside Cython output as platform-specific Actions artifacts after
 the Native Host build and preflight pass.
 On a first attempt, CI can restore a seed from an earlier push to main.
 GitHub-hosted CI selects that producer before dispatching the hardware matrix.
+If it finds none, the integration job checks again when its runner starts,
+using the workflow's own checkout and the same producer checks.
 Retries restore their own run's artifact. Fork pull requests publish their
 snapshots for retries of the same run.
 

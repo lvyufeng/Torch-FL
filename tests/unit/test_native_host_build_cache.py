@@ -38,6 +38,7 @@ def integration_steps():
 def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     steps = integration_steps()
     prepare = next(step for step in steps if step.get("id") == "native-host-cache")
+    late = next(step for step in steps if step.get("id") == "native-host-late-seed")
     restore = next(
         step for step in steps if step.get("id") == "native-host-cache-restore"
     )
@@ -54,6 +55,7 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
 
     assert (
         steps.index(prepare)
+        < steps.index(late)
         < steps.index(restore)
         < steps.index(verify)
         < steps.index(build)
@@ -69,11 +71,17 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert "inputs.platform == 'thead'" in prepare["if"]
     assert "TORCH_FL_CI_NATIVE_HOST_CACHE == '1'" in prepare["if"]
     assert "'native_host_build'" in prepare["if"]
-    assert "steps.native-host-cache.outputs.restore_run != ''" in restore["if"]
+    assert "github.run_attempt == 1" in late["if"]
+    assert "steps.native-host-cache.outputs.restore_run == ''" in late["if"]
+    assert "(inputs.checkout_ref || github.sha) == github.workflow_sha" in late["if"]
     assert (
-        restore["with"]["run-id"]
-        == "${{ steps.native-host-cache.outputs.restore_run }}"
+        "(inputs.checkout_repository || github.repository) == github.repository"
+        in late["if"]
     )
+    for first_or_late in ("native-host-cache", "native-host-late-seed"):
+        assert f"steps.{first_or_late}.outputs.restore_run != ''" in restore["if"]
+        assert f"steps.{first_or_late}.outputs.restore_run" in restore["with"]["run-id"]
+        assert f"steps.{first_or_late}.outputs.restore_name" in restore["with"]["name"]
     assert restore["with"]["github-token"] == (
         "${{ github.run_attempt == 1 && github.token || '' }}"
     )
@@ -90,7 +98,7 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert "!cancelled()" in eligibility["if"]
     assert "!cancelled()" in save["if"]
     assert "steps.native-host-cache-ready.outputs.path != ''" in save["if"]
-    assert all(step["continue-on-error"] for step in (restore, verify, save))
+    assert all(step["continue-on-error"] for step in (late, restore, verify, save))
 
 
 @pytest.mark.parametrize("vendor", ["hygon", "thead"])

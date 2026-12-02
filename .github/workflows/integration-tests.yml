@@ -284,17 +284,35 @@ jobs:
             fi
           fi
 
+      # A main seed may have been published since the plan queued this job.
+      # Run the credentialed lookup from the caller workflow's own revision.
+      - name: Check for a Native Host cache published while queued
+        id: native-host-late-seed
+        if: >-
+          ${{ steps.native-host-cache.outcome == 'success' &&
+              github.run_attempt == 1 && steps.native-host-cache.outputs.restore_run == '' &&
+              (inputs.checkout_repository || github.repository) == github.repository &&
+              (inputs.checkout_ref || github.sha) == github.workflow_sha }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CACHE_PLATFORM: ${{ inputs.platform }}
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 10s python .github/scripts/ci/find_native_host_cache_seeds.py --late-platform "$CACHE_PLATFORM"
+
       # First attempts can take a seed from main. Retries use their own run's
       # artifact so a fork's new outputs stay within that workflow run.
       - name: Restore Native Host cache
         id: native-host-cache-restore
-        if: steps.native-host-cache.outcome == 'success' && steps.native-host-cache.outputs.restore_run != ''
+        if: >-
+          ${{ steps.native-host-cache.outcome == 'success' &&
+              (steps.native-host-cache.outputs.restore_run != '' || steps.native-host-late-seed.outputs.restore_run != '') }}
         uses: actions/download-artifact@v4
         continue-on-error: true
         timeout-minutes: 2
         with:
-          name: ${{ steps.native-host-cache.outputs.restore_name }}
-          run-id: ${{ steps.native-host-cache.outputs.restore_run }}
+          name: ${{ steps.native-host-cache.outputs.restore_name || steps.native-host-late-seed.outputs.restore_name }}
+          run-id: ${{ steps.native-host-cache.outputs.restore_run || steps.native-host-late-seed.outputs.restore_run }}
           github-token: ${{ github.run_attempt == 1 && github.token || '' }}
           path: ${{ steps.native-host-cache.outputs.directory }}/restored
 
