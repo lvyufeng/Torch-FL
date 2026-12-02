@@ -430,6 +430,16 @@ def requires_pytest(command):
 def run_groups(records, environment, run_group, workdir=None):
     """Schedule the integration groups for this plan and runner."""
     if (
+        environment.get("REPORT_PLATFORM") == "ascend"
+        and environment.get("FLAGCICD_NATIVE_HOST_DEFAULT") == "1"
+        and environment.get("FLAGCICD_ASCEND_PARALLEL_TESTS") == "1"
+    ):
+        from run_ascend_integration_groups import run_ascend_groups
+
+        if run_ascend_groups(records, environment, workdir, run_group):
+            return
+
+    if (
         environment.get("REPORT_PLATFORM") == "thead"
         and environment.get("FLAGCICD_NATIVE_HOST_DEFAULT") == "1"
         and environment.get("FLAGCICD_THEAD_OVERLAP_PROFILER") == "1"
@@ -578,7 +588,12 @@ def main():
         masks = {
             name: value
             for name, value in (extra_environment or {}).items()
-            if name in ("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES")
+            if name
+            in (
+                "ASCEND_RT_VISIBLE_DEVICES",
+                "CUDA_VISIBLE_DEVICES",
+                "HIP_VISIBLE_DEVICES",
+            )
         }
         hip_mask = masks.get("HIP_VISIBLE_DEVICES")
         print(

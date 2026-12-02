@@ -67,6 +67,15 @@ import the installed package. Build timing is recorded in the
 `Build wheel` step and cache report. Apple uses the Metal runtime shipped in
 its wheel.
 
+Ascend can also run five independent regression groups in parallel after the
+installed-wheel check. Four workers use distinct verified pairs of physical
+devices. Torch-FL and AscendCL must agree on the device masks. The FlagGems
+runtime and override groups run as separate workers. Portable contracts run
+on a third pair, and common regression and Native Host conformance share the
+fourth. The vendor operator group uses its file sharder. The other groups run
+with the full topology in their original order. CI uses serial group scheduling
+when it cannot verify the device pairs.
+
 T-Head also builds and installs one Native Host wheel before the test groups.
 Dependency setup can run without a PPU device or an in-place build. The
 hardware job checks device visibility and restores the compiler cache before

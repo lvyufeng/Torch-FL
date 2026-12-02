@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from threading import Barrier, Lock
 
 import pytest
 
@@ -124,3 +125,79 @@ def test_ascend_four_shards_retain_vendor_inventory_and_shared_cache(
     assert sorted(selected) == sorted(
         f"tests/integration/ops/{name}::test_vendor" for name in paths
     )
+
+
+@pytest.mark.parametrize("masks", [[], ["0,1", "2,3", "4,5", "6,7"]])
+def test_ascend_groups_use_disjoint_pairs_and_run_the_entire_plan(
+    shards, monkeypatch, tmp_path, masks
+):
+    scheduler = importlib.import_module("run_ascend_integration_groups")
+    executor = importlib.import_module("run_integration_tests")
+    groups = [
+        "environment",
+        "autoload_contract",
+        "portable_top_level_contracts",
+        "vendor_ops",
+        "flaggems_ops",
+        "flaggems_python_override",
+        "runtime_conformance",
+        "native_host_build",
+        "common_regression",
+        "native_source_hosts",
+        "profiler_contract",
+    ]
+    records = [{"group_id": group, "environment": {}} for group in groups]
+    workdir = tmp_path / "wheel-tests"
+    workdir.mkdir()
+    (workdir / "pyproject.toml").touch()
+    environment = {
+        "REPORT_PLATFORM": "ascend",
+        "FLAGCICD_NATIVE_HOST_DEFAULT": "1",
+        "FLAGCICD_ASCEND_PARALLEL_TESTS": "1",
+        "FLAGCICD_REPORT_DIR": str(tmp_path / "reports"),
+        "RUNNER_TEMP": str(tmp_path),
+    }
+
+    def verify(env, *, check_runtime, workdir):
+        assert env == environment and check_runtime
+        assert Path(workdir).name == "wheel-tests"
+        return masks
+
+    monkeypatch.setattr(scheduler, "verified_masks", verify)
+    calls = []
+    lock = Lock()
+    workers = Barrier(4, timeout=5)
+
+    def run_group(index, cancel=None, *, extra_environment=None, group_workdir=None):
+        group = groups[index]
+        with lock:
+            calls.append(
+                (group, extra_environment and extra_environment[shards.VISIBILITY])
+            )
+        if extra_environment:
+            assert group_workdir != workdir
+            assert (group_workdir / "pyproject.toml").is_file()
+            assert Path(extra_environment["ASCEND_WORK_PATH"]).is_dir()
+            if group != "native_source_hosts":
+                workers.wait()
+
+    executor.run_groups(records, environment, run_group, workdir=workdir)
+    assert sorted(group for group, _ in calls) == sorted(groups)
+    if not masks:
+        assert calls == [(group, None) for group in groups]
+    else:
+        assigned = {group: mask for group, mask in calls if mask is not None}
+        assert assigned == {
+            "portable_top_level_contracts": "0,1",
+            "flaggems_python_override": "2,3",
+            "flaggems_ops": "4,5",
+            "common_regression": "6,7",
+            "native_source_hosts": "6,7",
+        }
+        assert calls[:2] == [("environment", None), ("native_host_build", None)]
+        assert [group for group, mask in calls[2:] if not mask] == [
+            "autoload_contract",
+            "vendor_ops",
+            "runtime_conformance",
+            "profiler_contract",
+        ]

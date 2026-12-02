@@ -59,14 +59,19 @@ def physical_device_ids():
         acl.aclFinalize()
 
 
-def verified_masks(environment):
+def verified_masks(environment, *, check_runtime=False, workdir=None):
     if VISIBILITY in environment:
         return []
 
+    arguments = [sys.executable, __file__, "--physical-device-ids"]
+    if check_runtime:
+        arguments.append("--check-runtime")
+
     def probe(env):
         output = subprocess.check_output(
-            [sys.executable, __file__, "--physical-device-ids"],
+            arguments,
             env=env,
+            cwd=workdir,
             text=True,
             timeout=20,
         )
@@ -136,8 +141,17 @@ def run_shards(command, reports, environment, masks):
 
 
 def main(command):
-    if command == ["--physical-device-ids"]:
-        print(json.dumps(physical_device_ids()))
+    if command in (
+        ["--physical-device-ids"],
+        ["--physical-device-ids", "--check-runtime"],
+    ):
+        devices = physical_device_ids()
+        if command[-1] == "--check-runtime":
+            import torch_fl
+
+            if torch_fl.flagos.device_count() != len(devices):
+                raise RuntimeError("Torch-FL and AscendCL disagree on visible devices")
+        print(json.dumps(devices))
         return 0
     if command[:4] != ["python", "-m", "pytest", "tests/integration/ops/"]:
         raise SystemExit(
@@ -145,7 +159,7 @@ def main(command):
         )
     environment = os.environ.copy()
     reports = environment.get("FLAGCICD_REPORT_DIR")
-    masks = verified_masks(environment) if reports else []
+    masks = verified_masks(environment, check_runtime=True) if reports else []
     if not masks:
         print(
             "Running the Ascend suite serially without verified device pairs",
