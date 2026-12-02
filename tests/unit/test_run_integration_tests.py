@@ -443,8 +443,9 @@ def test_integration_runner_preserves_serial_plans(platform, enabled, ids):
     assert seen == list(range(len(ids)))
 
 
+@pytest.mark.parametrize("flaggems_workers", ["4", "8"])
 def test_hygon_parallel_schedule_starts_build_and_partitions_devices(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, flaggems_workers
 ):
     monkeypatch.syspath_prepend(str(_RUNNER_PATH.parent))
     scheduler = importlib.import_module("run_hygon_integration_groups")
@@ -460,10 +461,13 @@ def test_hygon_parallel_schedule_starts_build_and_partitions_devices(
     flaggems_done = threading.Event()
     wheel_ready = threading.Event()
     ordinary = threading.Barrier(6)
+    flaggems = threading.Barrier(2)
     native = threading.Barrier(3)
     ordinary_first = {names[0] for _, names in scheduler.ORDINARY}
+    flaggems_first = {names[0] for _, names in scheduler.FLAGGEMS}
     native_first = {names[0] for _, names in scheduler.NATIVE}
     ordinary_masks = set()
+    flaggems_masks = set()
     native_masks = set()
     observed = []
     lock = threading.Lock()
@@ -477,10 +481,12 @@ def test_hygon_parallel_schedule_starts_build_and_partitions_devices(
             build_started.set()
             assert flaggems_done.wait(5)
             wheel_ready.set()
-        elif group in (*scheduler.STARTUP, *scheduler.FLAGGEMS):
+        elif group in scheduler.STARTUP:
             assert extra_environment is None
             assert build_started.wait(5)
             assert not wheel_ready.is_set()
+        elif group in flaggems_first and flaggems_workers != "8":
+            assert extra_environment is None
             if group == "flaggems_python_override":
                 flaggems_done.set()
         else:
@@ -495,6 +501,12 @@ def test_hygon_parallel_schedule_starts_build_and_partitions_devices(
                     assert set(scheduler.STARTUP) <= set(observed)
                     ordinary_masks.add(mask)
                 ordinary.wait(5)
+            if group in flaggems_first:
+                assert not wheel_ready.is_set()
+                with lock:
+                    flaggems_masks.add(mask)
+                flaggems.wait(5)
+                flaggems_done.set()
             if group in native_first:
                 assert wheel_ready.is_set()
                 with lock:
@@ -507,6 +519,7 @@ def test_hygon_parallel_schedule_starts_build_and_partitions_devices(
             "FLAGCICD_REPORT_DIR": str(tmp_path / "reports"),
             "FLAGCICD_HYGON_OVERLAP_NATIVE_HOST": "1",
             "FLAGCICD_HYGON_PARALLEL_GROUPS": "1",
+            "FLAGCICD_HYGON_FLAGGEMS_WORKERS": flaggems_workers,
             "REPORT_PLATFORM": "hygon",
             "RUNNER_TEMP": str(tmp_path),
         },
@@ -515,6 +528,9 @@ def test_hygon_parallel_schedule_starts_build_and_partitions_devices(
     )
     assert sorted(observed) == groups
     assert ordinary_masks == {"0,1", "2,3", "4", "5", "6", "7"}
+    assert flaggems_masks == (
+        {"0,1,2", "3,4,5,6,7"} if flaggems_workers == "8" else set()
+    )
     assert native_masks == {"0,1,2,3,4", "5,6", "7"}
 
 
