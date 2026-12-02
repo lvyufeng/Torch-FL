@@ -34,8 +34,9 @@ that the CPU environment cannot execute. Filtered pytest selections do not
 claim a whole file. Test directories and device-dependent unit files stay in
 place; direct invocations without the option still run every matching file.
 
-The Hygon integration lane saves its Native Host compiler objects and Cython
-output as an Actions artifact after the Native Host build and preflight pass.
+The Hygon integration lane saves CMake and Native Host compiler objects
+alongside Cython output as an Actions artifact after the Native Host build
+and preflight pass.
 On a first attempt, CI can restore a seed from an earlier push to main.
 GitHub-hosted CI selects that producer before dispatching the hardware matrix.
 Retries restore their own run's artifact. Fork pull requests publish their
