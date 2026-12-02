@@ -1,0 +1,61 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Native Host evidence timeout fallback proof
+
+on:
+  push:
+    branches: [codex/native-host-upload-fallback-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  timeout-proof:
+    if: github.repository == 'lvyufeng/Torch-FL'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Prepare representative Native Host evidence
+        id: integration-tests
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/torch-fl-native-host-evidence"
+          mkdir -p "$evidence/torch_fl/native_host/_generated"
+          printf 'wheel bytes\n' > "$evidence/torch_fl-test.whl"
+          printf '{"sha256":"fixture"}\n' > "$evidence/wheel.json"
+          printf '<testsuite/>\n' > "$evidence/conformance.xml"
+          printf '{}\n' > "$evidence/torch_fl/native_host/_generated/manifest.json"
+      - name: Force a timeout during the full upload step
+        id: retain-native-host-evidence
+        continue-on-error: true
+        timeout-minutes: 1
+        run: sleep 120
+      - name: Retain native-host diagnostics
+        if: ${{ !cancelled() && (steps.retain-native-host-evidence.outcome == 'failure' || steps.retain-native-host-evidence.outcome == 'cancelled') }}
+        uses: actions/upload-artifact@v4
+        timeout-minutes: 2
+        with:
+          name: native-host-diagnostics-proof-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/torch-fl-native-host-evidence/
+            !${{ runner.temp }}/torch-fl-native-host-evidence/*.whl
+          if-no-files-found: ${{ steps.integration-tests.outcome == 'success' && 'error' || 'warn' }}
+          retention-days: 1
+      - name: Download the fallback artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-host-diagnostics-proof-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/downloaded-proof
+      - name: Verify the runner outcome and every archived file
+        env:
+          OUTCOME: ${{ steps.retain-native-host-evidence.outcome }}
+          CONCLUSION: ${{ steps.retain-native-host-evidence.conclusion }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/downloaded-proof"
+          [[ "$OUTCOME" == failure || "$OUTCOME" == cancelled ]]
+          [[ "$CONCLUSION" == success ]]
+          diff -u <(printf '%s\n' conformance.xml torch_fl/native_host/_generated/manifest.json wheel.json) \
+            <(find . -type f -printf '%P\n' | LC_ALL=C sort)
+          printf 'Full upload outcome %s and conclusion %s. Verified all three diagnostics files.\n' "$OUTCOME" "$CONCLUSION"
