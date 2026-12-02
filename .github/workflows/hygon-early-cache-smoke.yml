@@ -1,7 +1,7 @@
 # Copyright 2026 FlagOS Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-name: Hygon early cache workflow smoke test
+name: Hygon early cache workflow warm replay
 
 on:
   push:
@@ -12,39 +12,50 @@ permissions:
   actions: read
 
 jobs:
-  prebuild:
+  warm:
     if: github.repository == 'lvyufeng/Torch-FL'
-    uses: ./.github/workflows/prepare-hygon-native-host-cache.yml
-  verify:
-    needs: prebuild
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Restore the sealed compiler snapshot
+      - name: Restore the matching Ubuntu toolchain
+        id: toolchain-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/hygon-cpu-toolchain.tar.zst
+          key: ${{ runner.os }}-${{ runner.arch }}-hygon-cpu-toolchain-${{ hashFiles('.github/scripts/install_hygon_cpu_toolchain.sh', '.github/scripts/prepare_hygon_cpu_cache.sh') }}
+      - name: Verify the restored Ubuntu toolchain
+        env:
+          TOOLCHAIN_HIT: ${{ steps.toolchain-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          [[ "$TOOLCHAIN_HIT" == true ]]
+          time bash .github/scripts/prepare_hygon_cpu_cache.sh toolchain
+      - name: Restore the cold run's compiler snapshot
         uses: actions/download-artifact@v4
         with:
           name: hygon-native-host-cpu-cache-v2
-          path: ${{ runner.temp }}/snapshot
-      - name: Verify the snapshot and inventories on a second runner
-        env:
-          CACHE_DIR: ${{ runner.temp }}/snapshot
+          run-id: '46982633464'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/hygon-native-host/previous
+      - name: Verify every CPython compiler and Cython cache hit
         run: |
-          python3 - <<'PY'
+          set -euo pipefail
+          log="$RUNNER_TEMP/hygon-warm-replay.log"
+          time bash .github/scripts/prepare_hygon_cpu_cache.sh prebuild 2>&1 | tee "$log"
+          python3 - "$log" <<'PY'
           import json
-          import os
           from pathlib import Path
-          import runpy
+          import sys
 
-          cache = Path(os.environ['CACHE_DIR'])
-          controller = runpy.run_path('.github/scripts/native_host_ci_cache.py')
-          manifest = json.loads((cache / controller['MANIFEST_NAME']).read_text())
-          files = controller['snapshot_files'](cache)
-          assert files == manifest['files']
-          cython = sum(name.startswith('cython/compiler/') for name in files)
-          assert cython == 838
-          assert any(name.startswith('objects/') for name in files)
-          print(f'Verified {len(files)} files including {cython} Cython entries.')
+          lines = Path(sys.argv[1]).read_text().splitlines()
+          expected = 838
+          cython = sum('Found compiled' in row and 'in cache' in row for row in lines)
+          entry = next(row for row in lines if row.startswith('Hygon CPython prebuild ccache: '))
+          stats = json.loads(entry.split(': ', 1)[1])
+          hits = stats['direct_cache_hit'] + stats['preprocessed_cache_hit']
+          assert stats['cache_miss'] == 0 and hits == cython == expected, (hits, cython, stats['cache_miss'])
+          print(f'Verified {cython}/{expected} Cython hits and {hits}/{expected} ccache hits.')
           PY
