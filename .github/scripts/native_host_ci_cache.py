@@ -2,7 +2,7 @@
 # Copyright 2026 FlagOS Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build the Hygon Native Host wheel with optional compilation caches."""
+"""Build a Native Host wheel with optional compilation caches."""
 
 import argparse
 from contextlib import ExitStack
@@ -31,10 +31,18 @@ CCACHE_SHA256 = "e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f
 MANIFEST_NAME = "cache-manifest.json"
 
 
+def cache_vendor():
+    accelerator = os.environ.get("FLAGOS_ACCELERATOR")
+    vendor = {"dcu": "hygon", "ppu": "thead"}.get(accelerator, accelerator)
+    if vendor not in {"hygon", "thead"}:
+        raise ValueError(f"Native Host CI cache is unavailable for {accelerator!r}")
+    return vendor
+
+
 def cache_namespace(source, *, snapshot):
     scope = [os.environ.get("GITHUB_REPOSITORY", "")]
     if snapshot:
-        scope.extend(("hygon-native-host-cache-v2", CCACHE_VERSION))
+        scope.extend((f"{cache_vendor()}-native-host-cache-v2", CCACHE_VERSION))
         for distribution in ("torch", "flag-gems", "flagtree"):
             try:
                 scope.append(importlib.metadata.version(distribution))
@@ -164,7 +172,7 @@ def cache_environment(source, temporary, resources):
     runner_workspace = Path(os.environ.get("RUNNER_WORKSPACE") or checkout.parent)
     root = Path(
         os.environ.get("TORCH_FL_CI_NATIVE_HOST_CACHE_DIR")
-        or runner_workspace.parent / ".torch-fl-native-host-cache" / "hygon"
+        or runner_workspace.parent / ".torch-fl-native-host-cache" / cache_vendor()
     ).absolute()
     objects = root / "objects"
     cython = root / "cython"
@@ -199,7 +207,7 @@ def cache_environment(source, temporary, resources):
     # Workflow snapshots enter a private directory after verification. The
     # compatible compiler inputs can then share a namespace across refs.
     namespace = cache_namespace(
-        source, snapshot=os.environ.get("TORCH_FL_CI_HYGON_CACHE_SNAPSHOT") == "1"
+        source, snapshot=os.environ.get("TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT") == "1"
     )
     # setup.py configures CMake in a fresh build directory before it compiles
     # the generated Native Host extensions.

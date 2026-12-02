@@ -78,7 +78,8 @@ if [[ "$FLAGOS_ACCELERATOR" == metax ]]; then
 elif [[ "$FLAGOS_ACCELERATOR" == hygon || "$FLAGOS_ACCELERATOR" == dcu ]]; then
   export FLAGOS_BUILD_VENDOR=1
   : "${FLAGOS_VENDOR_TORCH_LIB:?HCU native precision requires the published DTK torch libraries}"
-elif [[ "$FLAGOS_ACCELERATOR" == thead && "$mode" == --build-default ]]; then
+elif [[ "$mode" == --build-default &&
+        ( "$FLAGOS_ACCELERATOR" == thead || "$FLAGOS_ACCELERATOR" == ppu ) ]]; then
   # Provider source discovery also runs on builders without attached PPUs.
   export GEMS_VENDOR=thead
 fi
@@ -98,9 +99,10 @@ if [[ "${FLAGCICD_HYGON_OVERLAP_NATIVE_HOST:-0}" == 1 && "$mode" == --test-insta
   export FLAGOS_BUILD_JOBS="${FLAGOS_BUILD_JOBS:-${MAX_JOBS:-${CMAKE_BUILD_PARALLEL_LEVEL:-8}}}"
 fi
 PIP_RETRY_PYTHON="$(command -v python)" pip_retry "${cython_args[@]}" 'Cython==3.2.4'
-if [[ ( "$mode" == --test-install || "$mode" == --build-default ) && "${TORCH_FL_CI_NATIVE_HOST_CACHE:-0}" == 1 &&
-      ( "$FLAGOS_ACCELERATOR" == hygon || "$FLAGOS_ACCELERATOR" == dcu ) ]]; then
-  python "$GITHUB_WORKSPACE/.github/scripts/hygon_native_host_cache.py" "$evidence" \
+if [[ "${TORCH_FL_CI_NATIVE_HOST_CACHE:-0}" == 1 &&
+      ( "$mode" == --build-default ||
+        ( "$mode" == --test-install && ( "$FLAGOS_ACCELERATOR" == hygon || "$FLAGOS_ACCELERATOR" == dcu ) ) ) ]]; then
+  python "$GITHUB_WORKSPACE/.github/scripts/native_host_ci_cache.py" "$evidence" \
     2>&1 | tee "$evidence/build.log"
 else
   python setup.py bdist_wheel --dist-dir "$evidence" 2>&1 | tee "$evidence/build.log"

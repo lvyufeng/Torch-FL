@@ -76,8 +76,8 @@ on:
         required: false
         type: string
         default: ''
-      hygon_native_host_seed_run:
-        description: Trusted main CI run containing a Hygon compiler cache
+      native_host_seed_run:
+        description: Trusted main CI run containing this platform's Native Host compiler cache
         required: false
         type: string
         default: ''
@@ -237,18 +237,22 @@ jobs:
         if: needs.configuration.outputs.integration_build_tools != ''
         run: ${{ needs.configuration.outputs.integration_build_tools }}
 
-      - name: Prepare Hygon Native Host cache
-        id: hygon-cache
-        if: inputs.platform == 'hygon' && contains(fromJSON(needs.configuration.outputs.integration_tests).*.group_id, 'native_host_build')
+      - name: Prepare Native Host cache
+        id: native-host-cache
+        if: >-
+          ${{ (inputs.platform == 'hygon' || inputs.platform == 'thead') &&
+              fromJSON(needs.configuration.outputs.integration_environment).TORCH_FL_CI_NATIVE_HOST_CACHE == '1' &&
+              contains(fromJSON(needs.configuration.outputs.integration_tests).*.group_id, 'native_host_build') }}
         continue-on-error: true
         env:
-          MAIN_SEED_RUN: ${{ inputs.hygon_native_host_seed_run }}
+          CACHE_PLATFORM: ${{ inputs.platform }}
+          MAIN_SEED_RUN: ${{ inputs.native_host_seed_run }}
           MAIN_SEED_PRODUCER: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (inputs.checkout_repository || github.repository) == github.repository && (inputs.checkout_ref || github.sha) == github.sha }}
         run: |
           set -euo pipefail
-          cache="$(mktemp -d "$RUNNER_TEMP/hygon-native-host-cache.XXXXXX")"
-          main_artifact=hygon-native-host-main-cache-v2
-          artifact=hygon-native-host-cache-v2
+          cache="$(mktemp -d "$RUNNER_TEMP/$CACHE_PLATFORM-native-host-cache.XXXXXX")"
+          main_artifact="$CACHE_PLATFORM-native-host-main-cache-v2"
+          artifact="$CACHE_PLATFORM-native-host-cache-v2"
           if [[ "$MAIN_SEED_PRODUCER" == true ]]; then
             artifact="$main_artifact"
           fi
@@ -260,56 +264,58 @@ jobs:
             printf 'restore_run=%s\nrestore_name=%s\n' "$MAIN_SEED_RUN" "$main_artifact" >> "$GITHUB_OUTPUT"
           fi
 
-          workspace="$(dirname "${RUNNER_WORKSPACE:-${GITHUB_WORKSPACE}/..}")"
-          if [[ -r /proc/self/mountinfo ]]; then
-            awk -v path="$workspace" '$5 == path {
-              kind = ($4 ~ /kubernetes[.]io~empty-dir\// ? "Kubernetes emptyDir" : "volume type unavailable")
-              print "Hygon workspace mount " path ": " kind
-              exit
-            }' /proc/self/mountinfo
-          fi
-          # Keep one marker above the directories cleared by the runner.
-          marker="$workspace/.torch-fl-hygon-workspace-id"
-          if [[ ! -f "$marker" && -r /proc/sys/kernel/random/uuid ]]; then
-            (set -o noclobber; cat /proc/sys/kernel/random/uuid > "$marker") 2>/dev/null || true
-          fi
-          workspace_id="$(head -n 1 "$marker" 2>/dev/null || true)"
-          if [[ "$workspace_id" =~ ^[0-9a-f-]{36}$ ]]; then
-            printf 'Hygon workspace ID: %s\n' "$workspace_id"
+          if [[ "$CACHE_PLATFORM" == hygon ]]; then
+            workspace="$(dirname "${RUNNER_WORKSPACE:-${GITHUB_WORKSPACE}/..}")"
+            if [[ -r /proc/self/mountinfo ]]; then
+              awk -v path="$workspace" '$5 == path {
+                kind = ($4 ~ /kubernetes[.]io~empty-dir\// ? "Kubernetes emptyDir" : "volume type unavailable")
+                print "Hygon workspace mount " path ": " kind
+                exit
+              }' /proc/self/mountinfo
+            fi
+            # Keep one marker above the directories cleared by the runner.
+            marker="$workspace/.torch-fl-hygon-workspace-id"
+            if [[ ! -f "$marker" && -r /proc/sys/kernel/random/uuid ]]; then
+              (set -o noclobber; cat /proc/sys/kernel/random/uuid > "$marker") 2>/dev/null || true
+            fi
+            workspace_id="$(head -n 1 "$marker" 2>/dev/null || true)"
+            if [[ "$workspace_id" =~ ^[0-9a-f-]{36}$ ]]; then
+              printf 'Hygon workspace ID: %s\n' "$workspace_id"
+            fi
           fi
 
       # First attempts can take a seed from main. Retries use their own run's
       # artifact so a fork's new outputs stay within that workflow run.
-      - name: Restore Hygon Native Host cache
-        id: hygon-cache-restore
-        if: steps.hygon-cache.outcome == 'success' && steps.hygon-cache.outputs.restore_run != ''
+      - name: Restore Native Host cache
+        id: native-host-cache-restore
+        if: steps.native-host-cache.outcome == 'success' && steps.native-host-cache.outputs.restore_run != ''
         uses: actions/download-artifact@v4
         continue-on-error: true
         timeout-minutes: 2
         with:
-          name: ${{ steps.hygon-cache.outputs.restore_name }}
-          run-id: ${{ steps.hygon-cache.outputs.restore_run }}
+          name: ${{ steps.native-host-cache.outputs.restore_name }}
+          run-id: ${{ steps.native-host-cache.outputs.restore_run }}
           github-token: ${{ github.run_attempt == 1 && github.token || '' }}
-          path: ${{ steps.hygon-cache.outputs.directory }}/restored
+          path: ${{ steps.native-host-cache.outputs.directory }}/restored
 
-      - name: Verify restored Hygon Native Host cache
-        id: hygon-cache-verify
-        if: steps.hygon-cache-restore.outcome == 'success'
+      - name: Verify restored Native Host cache
+        id: native-host-cache-verify
+        if: steps.native-host-cache-restore.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 1
         env:
-          CACHE_DIR: ${{ steps.hygon-cache.outputs.directory }}/restored
+          CACHE_DIR: ${{ steps.native-host-cache.outputs.directory }}/restored
           TORCH_FL_CI_IMAGE: ${{ needs.configuration.outputs.ci_image }}
-        run: python .github/scripts/hygon_native_host_cache.py --verify "$CACHE_DIR"
+        run: python .github/scripts/native_host_ci_cache.py --verify "$CACHE_DIR"
 
       - name: Build wheel
         id: build
         env:
           TORCH_FL_CI_IMAGE: ${{ needs.configuration.outputs.ci_image }}
           TORCH_FL_CI_NATIVE_HOST_CACHE: ${{ fromJSON(needs.configuration.outputs.integration_environment).TORCH_FL_CI_NATIVE_HOST_CACHE }}
-          TORCH_FL_CI_HYGON_CACHE_SNAPSHOT: ${{ steps.hygon-cache.outcome == 'success' && '1' || '' }}
-          TORCH_FL_CI_NATIVE_HOST_CACHE_DIR: ${{ steps.hygon-cache.outcome == 'success' && format('{0}/{1}', steps.hygon-cache.outputs.directory, steps.hygon-cache-verify.outcome == 'success' && 'restored' || 'fresh') || '' }}
-          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.hygon-cache-verify.outcome == 'success' && (github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT: ${{ steps.native-host-cache.outcome == 'success' && '1' || '' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_DIR: ${{ steps.native-host-cache.outcome == 'success' && format('{0}/{1}', steps.native-host-cache.outputs.directory, steps.native-host-cache-verify.outcome == 'success' && 'restored' || 'fresh') || '' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outcome == 'success' && (github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
         run: |
           if [[ "$FLAGCICD_NATIVE_HOST_DEFAULT" == 1 ]]; then
             bash .github/scripts/build_native_hosts_ci.sh --build-default
@@ -403,9 +409,9 @@ jobs:
           INTEGRATION_TESTS: ${{ needs.configuration.outputs.integration_tests }}
           INTEGRATION_ENVIRONMENT: ${{ needs.configuration.outputs.integration_environment }}
           TORCH_FL_CI_IMAGE: ${{ needs.configuration.outputs.ci_image }}
-          TORCH_FL_CI_HYGON_CACHE_SNAPSHOT: ${{ steps.hygon-cache.outcome == 'success' && '1' || '' }}
-          TORCH_FL_CI_NATIVE_HOST_CACHE_DIR: ${{ steps.hygon-cache.outcome == 'success' && format('{0}/{1}', steps.hygon-cache.outputs.directory, steps.hygon-cache-verify.outcome == 'success' && 'restored' || 'fresh') || '' }}
-          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.hygon-cache-verify.outcome == 'success' && (github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT: ${{ steps.native-host-cache.outcome == 'success' && '1' || '' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_DIR: ${{ steps.native-host-cache.outcome == 'success' && format('{0}/{1}', steps.native-host-cache.outputs.directory, steps.native-host-cache-verify.outcome == 'success' && 'restored' || 'fresh') || '' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outcome == 'success' && (github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
           METAL_DEVICE_WRAPPER_TYPE: ${{ env.METAL_DEVICE_WRAPPER_TYPE }}
           TORCH_FL_MPS_HIGH_WATERMARK_RATIO: ${{ env.TORCH_FL_MPS_HIGH_WATERMARK_RATIO }}
           TORCH_FL_MPS_LOW_WATERMARK_RATIO: ${{ env.TORCH_FL_MPS_LOW_WATERMARK_RATIO }}
@@ -420,18 +426,18 @@ jobs:
           fi
           python .github/scripts/run_integration_tests.py
 
-      - name: Check Hygon Native Host cache eligibility
-        id: hygon-cache-ready
+      - name: Check Native Host cache eligibility
+        id: native-host-cache-ready
         if: >-
-          ${{ !cancelled() && steps.hygon-cache.outcome == 'success' &&
-              (github.run_attempt == 1 || steps.hygon-cache-verify.outcome != 'success') &&
+          ${{ !cancelled() && steps.native-host-cache.outcome == 'success' &&
+              (github.run_attempt == 1 || steps.native-host-cache-verify.outcome != 'success') &&
               (steps.integration-tests.outcome != 'skipped' ||
                (env.FLAGCICD_NATIVE_HOST_DEFAULT == '1' && steps.install.outcome == 'success')) }}
         continue-on-error: true
         timeout-minutes: 1
         env:
           DEFAULT_WHEEL_INSTALLED: ${{ env.FLAGCICD_NATIVE_HOST_DEFAULT == '1' && steps.install.outcome == 'success' }}
-          CACHE_DIR: ${{ steps.hygon-cache.outputs.directory }}/${{ steps.hygon-cache-verify.outcome == 'success' && 'restored' || 'fresh' }}
+          CACHE_DIR: ${{ steps.native-host-cache.outputs.directory }}/${{ steps.native-host-cache-verify.outcome == 'success' && 'restored' || 'fresh' }}
           TORCH_FL_CI_IMAGE: ${{ needs.configuration.outputs.ci_image }}
         run: |
           python - <<'PYCODE'
@@ -452,21 +458,21 @@ jobs:
           if cache_ready:
               cache_dir = os.environ["CACHE_DIR"]
               subprocess.run(
-                  [sys.executable, ".github/scripts/hygon_native_host_cache.py", "--seal", cache_dir],
+                  [sys.executable, ".github/scripts/native_host_ci_cache.py", "--seal", cache_dir],
                   check=True,
               )
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                   output.write(f"path={cache_dir}\n")
           PYCODE
 
-      - name: Save Hygon Native Host cache
-        if: ${{ !cancelled() && steps.hygon-cache-ready.outputs.path != '' }}
+      - name: Save Native Host cache
+        if: ${{ !cancelled() && steps.native-host-cache-ready.outputs.path != '' }}
         uses: actions/upload-artifact@v4
         continue-on-error: true
         timeout-minutes: 3
         with:
-          name: ${{ steps.hygon-cache.outputs.artifact }}
-          path: ${{ steps.hygon-cache-ready.outputs.path }}/
+          name: ${{ steps.native-host-cache.outputs.artifact }}
+          path: ${{ steps.native-host-cache-ready.outputs.path }}/
           if-no-files-found: warn
           compression-level: 0
           retention-days: 14

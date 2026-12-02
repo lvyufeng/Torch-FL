@@ -17,10 +17,15 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "hygon_native_host_cache", ROOT / ".github/scripts/hygon_native_host_cache.py"
+    "native_host_ci_cache", ROOT / ".github/scripts/native_host_ci_cache.py"
 )
 CACHE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CACHE)
+
+
+@pytest.fixture(autouse=True)
+def default_cache_vendor(monkeypatch):
+    monkeypatch.setenv("FLAGOS_ACCELERATOR", "dcu")
 
 
 def integration_steps():
@@ -30,17 +35,21 @@ def integration_steps():
     return workflow["jobs"]["integration-tests"]["steps"]
 
 
-def test_hygon_ci_only_builds_with_a_verified_restored_cache():
+def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     steps = integration_steps()
-    prepare = next(step for step in steps if step.get("id") == "hygon-cache")
-    restore = next(step for step in steps if step.get("id") == "hygon-cache-restore")
-    build = next(step for step in steps if step.get("id") == "build")
-    verify = next(step for step in steps if step.get("id") == "hygon-cache-verify")
-    integration = next(step for step in steps if step.get("id") == "integration-tests")
-    eligibility = next(step for step in steps if step.get("id") == "hygon-cache-ready")
-    save = next(
-        step for step in steps if step.get("name") == "Save Hygon Native Host cache"
+    prepare = next(step for step in steps if step.get("id") == "native-host-cache")
+    restore = next(
+        step for step in steps if step.get("id") == "native-host-cache-restore"
     )
+    build = next(step for step in steps if step.get("id") == "build")
+    verify = next(
+        step for step in steps if step.get("id") == "native-host-cache-verify"
+    )
+    integration = next(step for step in steps if step.get("id") == "integration-tests")
+    eligibility = next(
+        step for step in steps if step.get("id") == "native-host-cache-ready"
+    )
+    save = next(step for step in steps if step.get("name") == "Save Native Host cache")
     cache_dir = integration["env"]["TORCH_FL_CI_NATIVE_HOST_CACHE_DIR"]
 
     assert (
@@ -51,34 +60,40 @@ def test_hygon_ci_only_builds_with_a_verified_restored_cache():
         < steps.index(integration)
     )
     for key in (
-        "TORCH_FL_CI_HYGON_CACHE_SNAPSHOT",
+        "TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT",
         "TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE",
     ):
         assert build["env"][key] == integration["env"][key]
     assert build["env"]["TORCH_FL_CI_NATIVE_HOST_CACHE_DIR"] == cache_dir
     assert "inputs.platform == 'hygon'" in prepare["if"]
+    assert "inputs.platform == 'thead'" in prepare["if"]
+    assert "TORCH_FL_CI_NATIVE_HOST_CACHE == '1'" in prepare["if"]
     assert "'native_host_build'" in prepare["if"]
-    assert "steps.hygon-cache.outputs.restore_run != ''" in restore["if"]
-    assert restore["with"]["run-id"] == "${{ steps.hygon-cache.outputs.restore_run }}"
+    assert "steps.native-host-cache.outputs.restore_run != ''" in restore["if"]
+    assert (
+        restore["with"]["run-id"]
+        == "${{ steps.native-host-cache.outputs.restore_run }}"
+    )
     assert restore["with"]["github-token"] == (
         "${{ github.run_attempt == 1 && github.token || '' }}"
     )
     assert restore["with"]["path"].endswith("/restored")
-    assert verify["if"] == "steps.hygon-cache-restore.outcome == 'success'"
+    assert verify["if"] == "steps.native-host-cache-restore.outcome == 'success'"
     assert verify["env"]["CACHE_DIR"] == restore["with"]["path"]
     assert (
-        "steps.hygon-cache-verify.outcome == 'success' && 'restored' || 'fresh'"
+        "steps.native-host-cache-verify.outcome == 'success' && 'restored' || 'fresh'"
         in cache_dir
     )
-    assert save["with"]["name"] == "${{ steps.hygon-cache.outputs.artifact }}"
-    assert save["with"]["path"] == "${{ steps.hygon-cache-ready.outputs.path }}/"
-    assert "steps.hygon-cache-verify.outcome != 'success'" in eligibility["if"]
+    assert save["with"]["name"] == "${{ steps.native-host-cache.outputs.artifact }}"
+    assert save["with"]["path"] == "${{ steps.native-host-cache-ready.outputs.path }}/"
+    assert "steps.native-host-cache-verify.outcome != 'success'" in eligibility["if"]
     assert "!cancelled()" in eligibility["if"]
     assert "!cancelled()" in save["if"]
-    assert "steps.hygon-cache-ready.outputs.path != ''" in save["if"]
+    assert "steps.native-host-cache-ready.outputs.path != ''" in save["if"]
     assert all(step["continue-on-error"] for step in (restore, verify, save))
 
 
+@pytest.mark.parametrize("vendor", ["hygon", "thead"])
 @pytest.mark.parametrize(
     ("producer", "attempt", "seed", "restore_run", "restore_main"),
     [
@@ -91,11 +106,11 @@ def test_hygon_ci_only_builds_with_a_verified_restored_cache():
         (True, 2, "123", "456", True),
     ],
 )
-def test_hygon_ci_selects_cache_by_event_and_attempt(
-    tmp_path, producer, attempt, seed, restore_run, restore_main
+def test_native_host_ci_selects_cache_by_event_and_attempt(
+    tmp_path, vendor, producer, attempt, seed, restore_run, restore_main
 ):
     prepare = next(
-        step for step in integration_steps() if step.get("id") == "hygon-cache"
+        step for step in integration_steps() if step.get("id") == "native-host-cache"
     )
     condition = prepare["env"]["MAIN_SEED_PRODUCER"]
     assert "github.event_name == 'push'" in condition
@@ -118,6 +133,7 @@ def test_hygon_ci_selects_cache_by_event_and_attempt(
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_RUN_ID": "456",
             "GITHUB_RUN_ATTEMPT": str(attempt),
+            "CACHE_PLATFORM": vendor,
             "MAIN_SEED_PRODUCER": str(producer).lower(),
             "MAIN_SEED_RUN": seed,
         },
@@ -125,8 +141,8 @@ def test_hygon_ci_selects_cache_by_event_and_attempt(
         timeout=10,
     )
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-    main_artifact = "hygon-native-host-main-cache-v2"
-    attempt_artifact = "hygon-native-host-cache-v2"
+    main_artifact = f"{vendor}-native-host-main-cache-v2"
+    attempt_artifact = f"{vendor}-native-host-cache-v2"
     assert values["artifact"] == (main_artifact if producer else attempt_artifact)
     assert values.get("restore_run") == restore_run
     if restore_run:
@@ -136,15 +152,16 @@ def test_hygon_ci_selects_cache_by_event_and_attempt(
         assert "restore_name" not in values
 
 
+@pytest.mark.parametrize("accelerator", ["dcu", "ppu"])
 @pytest.mark.parametrize("build_status", [None, "not_run", "failed", "passed"])
 @pytest.mark.parametrize("default_installed", [False, True])
-def test_hygon_ci_saves_only_a_validated_build_cache(
-    tmp_path, build_status, default_installed
+def test_native_host_ci_saves_only_a_validated_build_cache(
+    tmp_path, accelerator, build_status, default_installed
 ):
     script = next(
         step["run"]
         for step in integration_steps()
-        if step.get("id") == "hygon-cache-ready"
+        if step.get("id") == "native-host-cache-ready"
     )
     output = tmp_path / "output"
     output.touch()
@@ -163,6 +180,7 @@ def test_hygon_ci_saves_only_a_validated_build_cache(
         ["bash", "-e", "-c", script],
         env={
             **os.environ,
+            "FLAGOS_ACCELERATOR": accelerator,
             "FLAGCICD_REPORT_DIR": str(tmp_path),
             "GITHUB_OUTPUT": str(output),
             "DEFAULT_WHEEL_INSTALLED": str(default_installed).lower(),
@@ -178,11 +196,13 @@ def test_hygon_ci_saves_only_a_validated_build_cache(
     assert (directory / CACHE.MANIFEST_NAME).is_file() == can_publish
 
 
+@pytest.mark.parametrize("accelerator", ["dcu", "ppu"])
 def test_verified_snapshot_has_the_same_namespace_on_main_and_pull_requests(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, accelerator
 ):
     # The Hygon CI image uses Python 3.10, without hashlib.file_digest.
     monkeypatch.delattr(CACHE.hashlib, "file_digest", raising=False)
+    monkeypatch.setenv("FLAGOS_ACCELERATOR", accelerator)
     directory = tmp_path / "snapshot"
     (directory / "cython/compiler").mkdir(parents=True)
     (directory / "cython/compiler/example.gz").write_bytes(b"generated C")
@@ -207,9 +227,10 @@ def test_verified_snapshot_has_the_same_namespace_on_main_and_pull_requests(
         "different-image",
         "different-pins",
         "different-version",
+        "different-vendor",
     ],
 )
-def test_hygon_snapshot_rejects_a_bad_transfer_or_different_cohort(
+def test_native_host_snapshot_rejects_a_bad_transfer_or_different_cohort(
     tmp_path, monkeypatch, change
 ):
     directory = tmp_path / "snapshot"
@@ -234,14 +255,22 @@ def test_hygon_snapshot_rejects_a_bad_transfer_or_different_cohort(
         monkeypatch.setenv("TORCH_FL_CI_IMAGE", "ci-image:changed")
     elif change == "different-pins":
         pins.write_text("VERSION=2\n")
+    elif change == "different-vendor":
+        monkeypatch.setenv("FLAGOS_ACCELERATOR", "ppu")
     else:
         monkeypatch.setattr(CACHE.importlib.metadata, "version", lambda name: "99.0")
     with pytest.raises(ValueError, match="Native Host cache|Unexpected symlink"):
         CACHE.verify_snapshot(directory, source)
 
 
-def test_independent_build_roots_share_the_runner_cache(tmp_path, monkeypatch):
-    cache = tmp_path / "runner" / "work" / ".torch-fl-native-host-cache" / "hygon"
+@pytest.mark.parametrize(
+    ("vendor", "accelerator"), [("hygon", "dcu"), ("thead", "ppu")]
+)
+def test_independent_build_roots_share_the_runner_cache(
+    tmp_path, monkeypatch, vendor, accelerator
+):
+    cache = tmp_path / "runner" / "work" / ".torch-fl-native-host-cache" / vendor
+    monkeypatch.setenv("FLAGOS_ACCELERATOR", accelerator)
     checkout = tmp_path / "runner" / "work" / "Torch-FL" / "Torch-FL"
     monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
     monkeypatch.delenv("RUNNER_WORKSPACE", raising=False)

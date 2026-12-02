@@ -170,7 +170,7 @@ jobs:
       platforms: ${{ steps.detect.outputs.platforms }}
       context: ${{ steps.detect.outputs.context }}
       plan_artifact: ${{ steps.detect.outputs.artifact_name }}
-      hygon_native_host_seed_run: ${{ steps.hygon-seed.outputs.run_id }}
+      native_host_seed_runs: ${{ steps.native-host-seeds.outputs.seed_runs }}
     steps:
       - name: Checkout trusted plan code
         uses: actions/checkout@v4
@@ -208,14 +208,18 @@ jobs:
           path: flagcicd-plan.json
           if-no-files-found: error
           retention-days: 14
-      - name: Find the latest main Hygon compiler cache
-        id: hygon-seed
-        if: github.run_attempt == 1 && contains(fromJSON(steps.detect.outputs.platforms), 'hygon')
+      - name: Find the latest main Native Host compiler caches
+        id: native-host-seeds
+        if: >-
+          ${{ github.run_attempt == 1 &&
+              (contains(fromJSON(steps.detect.outputs.platforms), 'hygon') ||
+               contains(fromJSON(steps.detect.outputs.platforms), 'thead')) }}
         continue-on-error: true
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python control/.github/scripts/ci/find_hygon_cache_seed.py
+          PLANNED_PLATFORMS: ${{ steps.detect.outputs.platforms }}
+        run: python control/.github/scripts/ci/find_native_host_cache_seeds.py
 
   # One hardware pipeline per configured platform. The reusable workflow reads
   # runner, image, timeout, and test groups from the validated plan snapshot.
@@ -238,7 +242,7 @@ jobs:
       checkout_ref: ${{ needs.resolve-checkout.outputs.ref }}
       execution_plan_artifact: ${{ needs.discover-platforms.outputs.plan_artifact || 'missing-required-execution-plan' }}
       execution_plan_context: ${{ needs.discover-platforms.outputs.context }}
-      hygon_native_host_seed_run: ${{ needs.discover-platforms.outputs.hygon_native_host_seed_run }}
+      native_host_seed_run: ${{ fromJSON(needs.discover-platforms.outputs.native_host_seed_runs || '{}')[matrix.platform] || '' }}
 
   # Single required-check gate for branch protection.
   ci-complete:

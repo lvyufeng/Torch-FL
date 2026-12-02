@@ -50,6 +50,7 @@ container_volumes: []
 # checkpoint lives somewhere the pod can mount again.
 integration_environment:
   FLAGCICD_NATIVE_HOST_DEFAULT: "1"
+  TORCH_FL_CI_NATIVE_HOST_CACHE: "1"
   FLAGCICD_THEAD_OVERLAP_PROFILER: "1"
 
 # DSW authZ plugin denies --privileged / --ipc=host / --security-opt /

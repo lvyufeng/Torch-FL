@@ -34,9 +34,9 @@ that the CPU environment cannot execute. Filtered pytest selections do not
 claim a whole file. Test directories and device-dependent unit files stay in
 place; direct invocations without the option still run every matching file.
 
-The Hygon integration lane saves CMake and Native Host compiler objects
-alongside Cython output as an Actions artifact after the Native Host build
-and preflight pass.
+The Hygon and T-Head integration lanes save CMake and Native Host compiler
+objects alongside Cython output as platform-specific Actions artifacts after
+the Native Host build and preflight pass.
 On a first attempt, CI can restore a seed from an earlier push to main.
 GitHub-hosted CI selects that producer before dispatching the hardware matrix.
 Retries restore their own run's artifact. Fork pull requests publish their
@@ -50,7 +50,7 @@ empty cache directory. Artifacts expire after 14 days.
 The build records cache hits and wheel build time in `native-host-cache.json`.
 The fresh wheel still goes through preflight, installation, and hardware tests.
 For manual cold and warm measurements, set `TORCH_FL_CI_NATIVE_HOST_CACHE=1` when
-running `build_native_hosts_ci.sh --test-install`. Use a fresh directory in
+running `build_native_hosts_ci.sh --build-default`. Use a fresh directory in
 `TORCH_FL_CI_NATIVE_HOST_CACHE_DIR` initially and reuse it for the warm build.
 Set `TORCH_FL_CI_NATIVE_HOST_CACHE=0` to measure the regular build path.
 
@@ -69,7 +69,8 @@ its wheel.
 
 T-Head also builds and installs one Native Host wheel before the test groups.
 Dependency setup can run without a PPU device or an in-place build. The
-hardware job checks device visibility before building and verifies the
+hardware job checks device visibility, restores the compiler cache before the
+build, and verifies the
 installed FlagTree and FlagGems runtime before integration. The installed
 package is shared by the existing test groups.
 

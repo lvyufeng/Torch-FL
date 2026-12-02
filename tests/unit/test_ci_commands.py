@@ -39,7 +39,7 @@ API = _load("github_api")
 _load("generate_matrix")
 SLASH = _load("slash_command")
 FLAKY = _load("flaky_retry")
-HYGON_CACHE = _load("find_hygon_cache_seed")
+NATIVE_HOST_SEEDS = _load("find_native_host_cache_seeds")
 PLATFORMS = [
     "ascend",
     "cuda",
@@ -64,15 +64,15 @@ RUN_EVENT = {
 }
 
 
-def test_hygon_cache_seed_is_from_a_main_push_in_this_repository(monkeypatch):
+def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(monkeypatch):
     github = API.GitHub(REPOSITORY)
     repository_id = 123
     current_run = 10
 
-    def artifact(run_number, date, **changes):
+    def artifact(run_number, date, vendor="hygon", **changes):
         return {
             "id": run_number + 100,
-            "name": HYGON_CACHE.ARTIFACT_NAME,
+            "name": f"{vendor}-native-host-main-cache-v2",
             "created_at": f"2026-12-02T00:{date:02d}:00Z",
             "expired": False,
             "workflow_run": {
@@ -124,16 +124,22 @@ def test_hygon_cache_seed_is_from_a_main_push_in_this_repository(monkeypatch):
         run(current_run),
     ]
     requests = {
-        f"actions/artifacts?name={HYGON_CACHE.ARTIFACT_NAME}&per_page=30": {
+        "actions/artifacts?name=hygon-native-host-main-cache-v2&per_page=30": {
             "artifacts": artifacts,
+        },
+        "actions/artifacts?name=thead-native-host-main-cache-v2&per_page=30": {
+            "artifacts": [artifact(6, 6, "thead"), artifact(current_run, 10, "thead")],
         },
         "actions/workflows/ci.yml/runs?event=push&branch=main&per_page=50": {
             "workflow_runs": runs,
         },
     }
     monkeypatch.setattr(github, "repo_api", requests.__getitem__)
-    assert HYGON_CACHE.find_seed(github, repository_id, current_run) == 2
-    assert HYGON_CACHE.find_seed(github, 456, current_run) is None
+    platforms = ["hygon", "thead", "ascend"]
+    assert NATIVE_HOST_SEEDS.find_seeds(
+        github, repository_id, current_run, platforms
+    ) == {"hygon": "2", "thead": "6"}
+    assert NATIVE_HOST_SEEDS.find_seeds(github, 456, current_run, platforms) == {}
 
 
 class FakeGitHub:
