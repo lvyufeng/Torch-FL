@@ -55,9 +55,11 @@ running `build_native_hosts_ci.sh --test-install`. Use a fresh directory in
 Set `TORCH_FL_CI_NATIVE_HOST_CACHE=0` to measure the regular build path.
 
 Hygon enables `FLAGCICD_NATIVE_HOST_DEFAULT` in its integration configuration.
-The job restores the compiler cache before the build, then builds one Native
-Host wheel after environment setup. The wheel and its installed backend are
-verified before hardware tests start. The runner exposes that installation to
+Environment setup provisions the compiler and dependencies. The job checks
+device visibility, restores the compiler cache, and builds one Native Host
+wheel. The decoupled runtime smoke checks the installed wheel. The full-core
+rollback smoke rebundles a private package copy and exercises its ordinary
+routing. The runner exposes the verified Native Host installation to
 every test group, and the Native Host preparation group checks the installed
 wheel against the current plan's receipt. The per-file unit runner links the
 source inputs into a working directory where pytest and child interpreters
