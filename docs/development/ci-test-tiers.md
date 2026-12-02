@@ -67,6 +67,12 @@ import the installed package. Build timing is recorded in the
 `Build wheel` step and cache report. Apple uses the Metal runtime shipped in
 its wheel.
 
+T-Head also builds and installs one Native Host wheel before the test groups.
+Dependency setup can run without a PPU device or an in-place build. The
+hardware job checks device visibility before building and verifies the
+installed FlagTree and FlagGems runtime before integration. The installed
+package is shared by the existing test groups.
+
 CPU Torch installation may choose a faster mirror. If that installation fails,
 the existing retry helper falls back to the pinned primary index with the same
 version and options. An explicitly empty `TORCH_FL_CPU_TORCH_MIRROR_INDEX_URL`
