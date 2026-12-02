@@ -203,9 +203,15 @@ def test_merged_pr_retirement_uses_the_automatic_ci_concurrency_group():
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/retire-merged-pr-ci.yml").read_text()
     )
-    assert WORKFLOW["concurrency"]["group"] == (
+    automatic_group = (
         "${{ github.workflow }}-${{ github.event_name }}-"
         "${{ github.event.pull_request.number || inputs.pr_number || github.ref }}"
+    )
+    group = WORKFLOW["concurrency"]["group"]
+    assert group.startswith(automatic_group)
+    assert group.removeprefix(automatic_group) == (
+        "${{ github.event_name == 'workflow_dispatch' &&"
+        " format('-{0}-{1}', inputs.profile || 'pr', inputs.platforms || 'all') || '' }}"
     )
     assert WORKFLOW["name"] == "CI"
     assert workflow["concurrency"] == {

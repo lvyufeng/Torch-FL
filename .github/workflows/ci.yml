@@ -45,7 +45,10 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}
+  # A diagnostic for a different lane or profile can keep its own runner wait.
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}${{
+    github.event_name == 'workflow_dispatch' && format('-{0}-{1}', inputs.profile || 'pr', inputs.platforms || 'all') || '' }}
   cancel-in-progress: true
 
 jobs:

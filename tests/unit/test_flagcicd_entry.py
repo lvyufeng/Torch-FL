@@ -606,6 +606,11 @@ def test_entry_uses_trusted_control_code_and_pins_all_source_consumers():
     for identity in ("pr_number", "checkout_ref", "task_id"):
         assert f"github.event.inputs.{identity}" in group
         assert f"github.event.client_payload.{identity}" in group
+    assert group.endswith(
+        "${{ github.event_name == 'workflow_dispatch' && !github.event.inputs.task_id"
+        " && format('-{0}-{1}', github.event.inputs.profile || 'pr',"
+        " github.event.inputs.platforms || 'all') || '' }}"
+    )
     control = workflow["jobs"]["plan"]["steps"][0]
     assert control["with"]["ref"] == "${{ github.workflow_sha }}"
     for name in ("lint", "agnostic", "codegen", "platforms"):

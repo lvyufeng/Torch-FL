@@ -18,6 +18,12 @@ After a PR merges into main, GitHub cancels any pending or active automatic
 CI run for that PR through its concurrency group. The main push runs the
 full matrix in its own group.
 
+Manual CI diagnostics for the same PR or branch use a concurrency group per
+requested profile and platform selection. A repeated CI dispatch with the
+same selection supersedes the previous request. FlagCICD interactive
+diagnostics without a task ID also use the requested selection, while service
+and explicit-task requests use their source-based ordering.
+
 `profiles: [nightly]` on a manifest group keeps optional CUDA profiling out of
 ordinary PR checks. Groups without that field run in both profiles. The CUDA
 FlagGems route regression runs on the NVIDIA vendor lane and requires five
