@@ -51,6 +51,11 @@ empty cache directory. Artifacts expire after 14 days.
 
 The build records cache hits and wheel build time in `native-host-cache.json`.
 The fresh wheel still goes through preflight, installation, and hardware tests.
+The cache controller also supports `--prebuild-cpython CACHE_DIR` for the
+default Hygon wheel. In a matching CPU environment with the pinned Torch,
+FlagTree, FlagGems, Cython, and compiler, it stages the same generated
+CPython hosts and seals their compiler cache before hardware testing. The
+hardware job can use those entries when building its own verified wheel.
 For manual cold and warm measurements, set `TORCH_FL_CI_NATIVE_HOST_CACHE=1` when
 running `build_native_hosts_ci.sh --build-default`. Use a fresh directory in
 `TORCH_FL_CI_NATIVE_HOST_CACHE_DIR` initially and reuse it for the warm build.

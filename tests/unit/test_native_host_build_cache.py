@@ -35,6 +35,47 @@ def integration_steps():
     return workflow["jobs"]["integration-tests"]["steps"]
 
 
+@pytest.mark.parametrize("success", (True, False))
+def test_hygon_cpython_prebuild_seals_only_completed_cache(
+    tmp_path, monkeypatch, success
+):
+    directory = tmp_path / "compiler-cache"
+    sealed = []
+
+    def prepare(source, temporary, resources, **options):
+        assert source == Path.cwd()
+        assert options == {"directory": directory, "snapshot": True}
+        return {
+            "CYTHON_CACHE_DIR": str(directory / "cython"),
+            "_TORCH_FL_NATIVE_HOST_CCACHE": str(temporary / "ccache"),
+            "CC": "gcc -fPIC",
+            "LC_CTYPE": "C.UTF-8",
+        }
+
+    def run(command, *, env, check):
+        assert check and Path(command[1]).name == "prebuild_hygon_hosts.py"
+        assert env["CCACHE_BASEDIR"] == command[-1]
+        assert env["CC"].endswith(f"gcc -fPIC -ffile-prefix-map={command[-1]}=.")
+        assert env["LANG"] == env["LC_ALL"] == "en_US.UTF-8"
+        assert "LC_CTYPE" not in env
+        if not success:
+            raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(CACHE, "cache_environment", prepare)
+    monkeypatch.setattr(CACHE, "cache_stats", lambda _: {})
+    monkeypatch.setattr(CACHE.subprocess, "run", run)
+    monkeypatch.setattr(
+        CACHE, "seal_snapshot", lambda path, source: sealed.append(path)
+    )
+    if success:
+        CACHE.prebuild_cpython(directory)
+        assert sealed == [directory]
+    else:
+        with pytest.raises(subprocess.CalledProcessError):
+            CACHE.prebuild_cpython(directory)
+        assert not sealed
+
+
 def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     steps = integration_steps()
     prepare = next(step for step in steps if step.get("id") == "native-host-cache")

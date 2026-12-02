@@ -2,7 +2,7 @@
 # Copyright 2026 FlagOS Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build a Native Host wheel with optional compilation caches."""
+"""Build a Native Host wheel or prebuild its compiler cache."""
 
 import argparse
 from contextlib import ExitStack
@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -167,11 +168,12 @@ def prepare_ccache(cache_root, temporary):
     return binary
 
 
-def cache_environment(source, temporary, resources):
+def cache_environment(source, temporary, resources, *, directory=None, snapshot=None):
     checkout = Path(os.environ["GITHUB_WORKSPACE"])
     runner_workspace = Path(os.environ.get("RUNNER_WORKSPACE") or checkout.parent)
     root = Path(
-        os.environ.get("TORCH_FL_CI_NATIVE_HOST_CACHE_DIR")
+        directory
+        or os.environ.get("TORCH_FL_CI_NATIVE_HOST_CACHE_DIR")
         or runner_workspace.parent / ".torch-fl-native-host-cache" / cache_vendor()
     ).absolute()
     objects = root / "objects"
@@ -206,9 +208,9 @@ def cache_environment(source, temporary, resources):
 
     # Workflow snapshots enter a private directory after verification. The
     # compatible compiler inputs can then share a namespace across refs.
-    namespace = cache_namespace(
-        source, snapshot=os.environ.get("TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT") == "1"
-    )
+    if snapshot is None:
+        snapshot = os.environ.get("TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT") == "1"
+    namespace = cache_namespace(source, snapshot=snapshot)
     # setup.py configures CMake in a fresh build directory before it compiles
     # the generated Native Host extensions.
     for language in ("C", "CXX"):
@@ -276,21 +278,73 @@ def build(evidence):
     return result.returncode
 
 
+def prebuild_cpython(directory):
+    if cache_vendor() != "hygon":
+        raise ValueError("CPython cache prebuild requires the Hygon default wheel")
+    directory = directory.resolve()
+    source = Path.cwd()
+    with tempfile.TemporaryDirectory(
+        prefix="torch-fl-cpython.", dir=os.environ.get("RUNNER_TEMP")
+    ) as temporary, ExitStack() as resources:
+        environment = cache_environment(
+            source, Path(temporary), resources, directory=directory, snapshot=True
+        )
+        compiler_cache = environment.get("_TORCH_FL_NATIVE_HOST_CCACHE")
+        if not compiler_cache or not environment.get("CYTHON_CACHE_DIR"):
+            raise ValueError("Hygon CPython prebuild requires both compiler caches")
+        # ccache includes the compiler diagnostic locale in its key. Use the
+        # same environment as the stock Hygon image rather than Ubuntu's
+        # interpreter-provided C.UTF-8 setting.
+        for category in ("LC_CTYPE", "LC_MESSAGES"):
+            environment.pop(category, None)
+        environment.update(
+            CCACHE_BASEDIR=temporary,
+            GEMS_VENDOR="hygon",
+            FLAGTREE_BACKEND="hcu",
+            LANG="en_US.UTF-8",
+            LC_ALL="en_US.UTF-8",
+            LANGUAGE="en_US.UTF-8",
+            TORCH_DEVICE_BACKEND_AUTOLOAD="0",
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        for compiler in ("CC", "CXX"):
+            command = environment.get(compiler) or sysconfig.get_config_var(compiler)
+            if command:
+                environment[compiler] = (
+                    f"{shlex.quote(compiler_cache)} {command} "
+                    f"{shlex.quote(f'-ffile-prefix-map={temporary}=.')}"
+                )
+        subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("prebuild_hygon_hosts.py")),
+                temporary,
+            ],
+            env=environment,
+            check=True,
+        )
+        print(f"Hygon CPython prebuild ccache: {json.dumps(cache_stats(environment))}")
+    seal_snapshot(directory, source)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--seal", action="store_true")
     mode.add_argument("--verify", action="store_true")
+    mode.add_argument("--prebuild-cpython", action="store_true")
     parser.add_argument("path", type=Path)
     args = parser.parse_args()
-    if not (args.seal or args.verify):
+    if not (args.seal or args.verify or args.prebuild_cpython):
         return build(args.path)
     try:
-        if args.seal:
+        if args.prebuild_cpython:
+            prebuild_cpython(args.path)
+        elif args.seal:
             seal_snapshot(args.path, Path.cwd())
         else:
             verify_snapshot(args.path, Path.cwd())
-    except (OSError, TypeError, ValueError) as error:
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         print(f"::warning::Native Host cache snapshot unavailable ({error}).")
         return 1
     return 0
