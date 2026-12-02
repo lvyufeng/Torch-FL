@@ -73,6 +73,14 @@ hardware job checks device visibility before building and verifies the
 installed FlagTree and FlagGems runtime before integration. The installed
 package is shared by the existing test groups.
 
+T-Head can start the profiler contract after the startup checks and wheel
+receipt verification. The runner first verifies the profiler and regression
+masks against the physical PCI addresses returned by the PPU runtime and
+checks that Torch-FL sees the same device counts. The startup groups retain
+the full device topology. The profiler gets a private working directory and
+caches. The same test groups run serially when mask verification fails or the
+selection differs from the full plan.
+
 CPU Torch installation may choose a faster mirror. If that installation fails,
 the existing retry helper falls back to the pinned primary index with the same
 version and options. An explicitly empty `TORCH_FL_CPU_TORCH_MIRROR_INDEX_URL`

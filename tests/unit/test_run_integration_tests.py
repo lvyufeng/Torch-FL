@@ -443,6 +443,123 @@ def test_integration_runner_preserves_serial_plans(platform, enabled, ids):
     assert seen == list(range(len(ids)))
 
 
+@pytest.mark.parametrize("variant", ["isolated", "ignored", "aliased", "existing"])
+def test_thead_masks_match_the_sdk_devices(monkeypatch, variant):
+    monkeypatch.syspath_prepend(str(_RUNNER_PATH.parent))
+    scheduler = importlib.import_module("run_thead_integration_groups")
+    mask = scheduler.DEVICE_MASK
+    buses = ["0000:05:00.0", "0000:06:00.0", "0000:15:00.0"]
+    calls = []
+
+    def probe(command, *, env, text, timeout):
+        assert command[-1] == scheduler.__file__ and text and timeout > 0
+        visibility = env.get(mask)
+        calls.append(visibility)
+        if variant == "aliased":
+            return json.dumps([buses[0], buses[1], buses[0]])
+        if visibility is None or variant == "ignored":
+            return json.dumps(buses)
+        return json.dumps([buses[int(device)] for device in visibility.split(",")])
+
+    monkeypatch.setattr(scheduler.subprocess, "check_output", probe)
+    environment = {mask: "0,2"} if variant == "existing" else {}
+    actual = scheduler.verified_masks(environment)
+    if variant == "isolated":
+        assert actual == ("0,1", "2")
+        assert calls == [None, "0,1", "2"]
+    else:
+        assert actual is None
+        if variant == "existing":
+            assert not calls
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_thead_runner_keeps_all_groups_with_verified_masks(
+    monkeypatch, tmp_path, parallel
+):
+    monkeypatch.syspath_prepend(str(_RUNNER_PATH.parent))
+    scheduler = importlib.import_module("run_thead_integration_groups")
+    monkeypatch.setattr(
+        scheduler, "verified_masks", lambda _: ("0,1", "2") if parallel else None
+    )
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    (workdir / "installed-wheel-tests").touch()
+    tests = [
+        {"name": group, "command": group, "group_id": group}
+        for group in scheduler.GROUPS
+    ]
+    reports = tmp_path / "reports"
+    monkeypatch.setenv("INTEGRATION_TESTS", json.dumps(tests))
+    monkeypatch.setenv("INTEGRATION_ENVIRONMENT", "{}")
+    monkeypatch.setenv("INTEGRATION_WORKDIR", str(workdir))
+    monkeypatch.setenv("FLAGCICD_REPORT_DIR", str(reports))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("REPORT_PLATFORM", "thead")
+    monkeypatch.setenv("FLAGCICD_NATIVE_HOST_DEFAULT", "1")
+    monkeypatch.setenv("FLAGCICD_THEAD_OVERLAP_PROFILER", "1")
+    both_running = threading.Barrier(2)
+    invocations = []
+
+    def run(command, env, cwd, cancel):
+        invocations.append(command)
+        if parallel and command == scheduler.PROFILER:
+            assert Path(cwd) != workdir
+            assert (Path(cwd) / "installed-wheel-tests").is_file()
+            assert env["TRITON_CACHE_DIR"] == str(Path(cwd).parent / "triton")
+            both_running.wait(5)
+        elif parallel and command == "portable_top_level_contracts":
+            assert Path(cwd) == workdir
+            both_running.wait(5)
+        return 0, ""
+
+    monkeypatch.setattr(_RUNNER, "run_command", run)
+    monkeypatch.setattr(sys, "argv", [_RUNNER_PATH.name])
+    assert _RUNNER.main() == 0
+    assert sorted(invocations) == sorted(scheduler.GROUPS)
+    groups = json.loads((reports / "groups.json").read_text())["groups"]
+    assert [row["group_id"] for row in groups] == list(scheduler.GROUPS)
+    assert {row["status"] for row in groups} == {"passed"}
+    startup = (*scheduler.STARTUP, scheduler.WHEEL_RECEIPT)
+    if parallel:
+        assert invocations[: len(startup)] == list(startup)
+        expected_masks = dict.fromkeys(scheduler.GROUPS, "0,1")
+        expected_masks.update(dict.fromkeys(startup))
+        expected_masks[scheduler.PROFILER] = "2"
+        assert {
+            row["group_id"]: row.get("cuda_visible_devices") for row in groups
+        } == expected_masks
+    else:
+        assert invocations == list(scheduler.GROUPS)
+        assert all("cuda_visible_devices" not in row for row in groups)
+
+
+def test_thead_profiler_failure_cancels_the_regression_process(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(_RUNNER_PATH.parent))
+    scheduler = importlib.import_module("run_thead_integration_groups")
+    monkeypatch.setattr(scheduler, "verified_masks", lambda _: ("0,1", "2"))
+    records = [{"group_id": group, "environment": {}} for group in scheduler.GROUPS]
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    both_running = threading.Barrier(2)
+
+    def run_group(index, cancel=None, **_):
+        group = scheduler.GROUPS[index]
+        if group in (*scheduler.STARTUP, scheduler.WHEEL_RECEIPT):
+            return
+        both_running.wait(5)
+        if group == scheduler.PROFILER:
+            raise SystemExit(13)
+        assert cancel.wait(5)
+        raise scheduler.CancelledError()
+
+    with pytest.raises(SystemExit) as error:
+        scheduler.run_thead_groups(
+            records, {"FLAGCICD_REPORT_DIR": str(tmp_path)}, workdir, run_group
+        )
+    assert error.value.code == 13
+
+
 @pytest.mark.parametrize("native_default", [False, True])
 @pytest.mark.parametrize("flaggems_workers", ["4", "8"])
 def test_hygon_parallel_schedule_starts_build_and_partitions_devices(
