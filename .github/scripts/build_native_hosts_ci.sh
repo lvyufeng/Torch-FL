@@ -78,6 +78,9 @@ if [[ "$FLAGOS_ACCELERATOR" == metax ]]; then
 elif [[ "$FLAGOS_ACCELERATOR" == hygon || "$FLAGOS_ACCELERATOR" == dcu ]]; then
   export FLAGOS_BUILD_VENDOR=1
   : "${FLAGOS_VENDOR_TORCH_LIB:?HCU native precision requires the published DTK torch libraries}"
+elif [[ "$FLAGOS_ACCELERATOR" == thead && "$mode" == --build-default ]]; then
+  # Provider source discovery also runs on builders without attached PPUs.
+  export GEMS_VENDOR=thead
 fi
 unset FLAGOS_FORCE_BACKEND FLAGOS_BACKEND_CONFIG FLAGOS_METAX_CUDART_SHIM
 
