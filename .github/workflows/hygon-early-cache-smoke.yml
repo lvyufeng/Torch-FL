@@ -1,0 +1,50 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Hygon early cache workflow smoke test
+
+on:
+  push:
+    branches: [codex/ci-hygon-early-cpu-cache-smoke]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prebuild:
+    if: github.repository == 'lvyufeng/Torch-FL'
+    uses: ./.github/workflows/prepare-hygon-native-host-cache.yml
+  verify:
+    needs: prebuild
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore the sealed compiler snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: hygon-native-host-cpu-cache-v2
+          path: ${{ runner.temp }}/snapshot
+      - name: Verify the snapshot and inventories on a second runner
+        env:
+          CACHE_DIR: ${{ runner.temp }}/snapshot
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import runpy
+
+          cache = Path(os.environ['CACHE_DIR'])
+          controller = runpy.run_path('.github/scripts/native_host_ci_cache.py')
+          manifest = json.loads((cache / controller['MANIFEST_NAME']).read_text())
+          files = controller['snapshot_files'](cache)
+          assert files == manifest['files']
+          cython = sum(name.startswith('cython/compiler/') for name in files)
+          assert cython == 838
+          assert any(name.startswith('objects/') for name in files)
+          print(f'Verified {len(files)} files including {cython} Cython entries.')
+          PY
