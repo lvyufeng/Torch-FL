@@ -1,0 +1,85 @@
+name: Measure MPS softmax issue 805
+
+on:
+  push:
+    branches: [codex/probe-mps-softmax-805]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      BASE_SHA: 4d8c9c794b2e942c177a31168737531c282fe564
+      CANDIDATE_SHA: ea1afd0a020f2f5bc1cad0aa6539adc02ca0efd4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare exact source and Apple build environment
+        env:
+          CI_STAGE: integration
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASE_SHA"
+          git worktree add --detach "$RUNNER_TEMP/candidate" "$CANDIDATE_SHA"
+          sysctl machdep.cpu.brand_string
+          sw_vers
+          xcodebuild -version
+          bash .github/scripts/set_env.sh --platform apple
+      - name: Build and preflight both Apple wheels
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade build
+          for revision in baseline candidate; do
+            (
+              cd "$RUNNER_TEMP/$revision"
+              git rev-parse HEAD
+              python -m build --wheel --no-isolation
+              python scripts/tools/torch-fl-preflight --wheel dist/*.whl --platform "$FLAGOS_ACCELERATOR" --check-build-env
+              shasum -a 256 dist/*.whl
+            )
+          done
+      - name: Reproduce the bug and verify the correction on the same Metal device
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/softmax-proof"
+          mkdir "$proof"
+          cp -R "$RUNNER_TEMP/candidate/tests" "$proof/"
+          cp "$RUNNER_TEMP/candidate/pyproject.toml" "$proof/"
+          benchmark="$GITHUB_WORKSPACE/scripts/tools/mps-softmax-probe.py"
+          cd "$proof"
+          python -m pip install --force-reinstall --no-deps "$RUNNER_TEMP/baseline"/dist/*.whl
+          baseline_code=0
+          python -m pytest -q --tb=short tests/integration/common/test_reductions.py -k softmax_propagates_nonfinite_rows > baseline-regression.log 2>&1 || baseline_code=$?
+          cat baseline-regression.log
+          if [[ "$baseline_code" != 1 ]] || ! grep -Eq '^4 failed,' baseline-regression.log; then
+            echo "::error::The baseline did not reproduce four expected regression failures."
+            exit 1
+          fi
+          FLAGOS_LOG=dispatch python "$benchmark" baseline --profile-only 2>&1 | tee baseline-profile.log
+          grep -F '[flagos dispatch] _softmax -> mps' baseline-profile.log
+          python "$benchmark" baseline-first | tee baseline-first.jsonl
+
+          python -m pip install --force-reinstall --no-deps "$RUNNER_TEMP/candidate"/dist/*.whl
+          python -m pytest -q --tb=short tests/integration/common/test_reductions.py -k softmax_propagates_nonfinite_rows
+          FLAGOS_LOG=dispatch python "$benchmark" candidate --profile-only 2>&1 | tee candidate-profile.log
+          grep -F '[flagos dispatch] _softmax -> mps' candidate-profile.log
+          python "$benchmark" candidate | tee candidate.jsonl
+          python -m pytest -q --tb=short tests/integration/ops/test_mps_softmax.py
+
+          python -m pip install --force-reinstall --no-deps "$RUNNER_TEMP/baseline"/dist/*.whl
+          python "$benchmark" baseline-last | tee baseline-last.jsonl
+      - name: Retain comparative logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mps-softmax-805
+          path: |
+            ${{ runner.temp }}/softmax-proof/*.log
+            ${{ runner.temp }}/softmax-proof/*.jsonl
+          if-no-files-found: warn
+          retention-days: 5
