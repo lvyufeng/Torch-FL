@@ -1,0 +1,37 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: T-Head Native Host CPU cache proof
+
+on:
+  push:
+    branches:
+      - codex/ci-thead-early-cpu-cache-smoke
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cold:
+    name: Build cache on a fresh Ubuntu runner
+    uses: ./.github/workflows/prepare-thead-native-host-cache.yml
+
+  warm:
+    name: Restore and recompile on another Ubuntu runner
+    needs: cold
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download the first runner's compiler cache
+        uses: actions/download-artifact@v4
+        with:
+          name: thead-native-host-cpu-cache-v2
+          path: ${{ runner.temp }}/thead-native-host/previous
+      - name: Verify and replay the same CPU prebuild
+        run: bash .github/scripts/prepare_thead_cpu_cache.sh
