@@ -24,17 +24,17 @@ import time
 
 
 CCACHE_VERSION = "4.14.3"
-CCACHE_RELEASE = f"ccache-{CCACHE_VERSION}-linux-x86_64-musl-static"
-CCACHE_ARCHIVE = f"{CCACHE_RELEASE}.tar.gz"
-CCACHE_URL = f"https://github.com/ccache/ccache/releases/download/v{CCACHE_VERSION}/{CCACHE_ARCHIVE}"
-CCACHE_SHA256 = "e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0"
+CCACHE_CHECKSUMS = {
+    "x86_64": "e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0",
+    "aarch64": "4b0ecece7929cbaf548ff1ab9a24074b240132ab8176bc3865a27d88c457a0d8",
+}
 MANIFEST_NAME = "cache-manifest.json"
 
 
 def cache_vendor():
     accelerator = os.environ.get("FLAGOS_ACCELERATOR")
     vendor = {"dcu": "hygon", "ppu": "thead"}.get(accelerator, accelerator)
-    if vendor not in {"hygon", "thead"}:
+    if vendor not in {"ascend", "hygon", "thead"}:
         raise ValueError(f"Native Host CI cache is unavailable for {accelerator!r}")
     return vendor
 
@@ -127,13 +127,18 @@ def prepare_ccache(cache_root, temporary):
         ):
             return Path(installed)
 
-    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
-        raise ValueError("the pinned ccache binary requires Linux x86_64")
-    saved_archive = cache_root / CCACHE_ARCHIVE
+    architecture = platform.machine()
+    if platform.system() != "Linux" or architecture not in CCACHE_CHECKSUMS:
+        raise ValueError("the pinned ccache binaries require Linux x86_64 or AArch64")
+    checksum = CCACHE_CHECKSUMS[architecture]
+    release = f"ccache-{CCACHE_VERSION}-linux-{architecture}-musl-static"
+    name = f"{release}.tar.gz"
+    url = f"https://github.com/ccache/ccache/releases/download/v{CCACHE_VERSION}/{name}"
+    saved_archive = cache_root / name
     data = saved_archive.read_bytes() if saved_archive.is_file() else b""
-    if hashlib.sha256(data).hexdigest() != CCACHE_SHA256:
+    if hashlib.sha256(data).hexdigest() != checksum:
         with tempfile.TemporaryDirectory(dir=cache_root) as staging:
-            archive = Path(staging) / CCACHE_ARCHIVE
+            archive = Path(staging) / name
             subprocess.run(
                 [
                     "curl",
@@ -147,19 +152,19 @@ def prepare_ccache(cache_root, temporary):
                     "20",
                     "--output",
                     str(archive),
-                    CCACHE_URL,
+                    url,
                 ],
                 check=True,
                 timeout=25,
             )
             data = archive.read_bytes()
-            if hashlib.sha256(data).hexdigest() != CCACHE_SHA256:
+            if hashlib.sha256(data).hexdigest() != checksum:
                 raise ValueError("ccache archive SHA256 differs from its release pin")
             archive.replace(saved_archive)
 
     binary = temporary / "ccache"
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as bundle:
-        with bundle.extractfile(f"{CCACHE_RELEASE}/ccache") as source, binary.open(
+        with bundle.extractfile(f"{release}/ccache") as source, binary.open(
             "wb"
         ) as out:
             shutil.copyfileobj(source, out)

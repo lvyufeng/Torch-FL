@@ -11,7 +11,7 @@ import sys
 from github_api import GitHub, GitHubError
 
 
-VENDORS = ("hygon", "thead")
+VENDORS = ("ascend", "hygon", "thead")
 
 
 def seed_candidates(github, repository_id, current_run, vendor):

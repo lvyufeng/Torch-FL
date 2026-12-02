@@ -34,9 +34,9 @@ that the CPU environment cannot execute. Filtered pytest selections do not
 claim a whole file. Test directories and device-dependent unit files stay in
 place; direct invocations without the option still run every matching file.
 
-The Hygon and T-Head integration lanes save CMake and Native Host compiler
-objects alongside Cython output as platform-specific Actions artifacts after
-the Native Host build and preflight pass.
+The Ascend, Hygon, and T-Head integration lanes save CMake and Native Host
+compiler objects alongside Cython output as platform-specific Actions artifacts
+after the Native Host build and preflight pass.
 On a first attempt, CI can restore a seed from an earlier push to main.
 GitHub-hosted CI selects that producer before dispatching the hardware matrix.
 Retries restore their own run's artifact. Fork pull requests publish their
@@ -69,10 +69,9 @@ its wheel.
 
 T-Head also builds and installs one Native Host wheel before the test groups.
 Dependency setup can run without a PPU device or an in-place build. The
-hardware job checks device visibility, restores the compiler cache before the
-build, and verifies the
-installed FlagTree and FlagGems runtime before integration. The installed
-package is shared by the existing test groups.
+hardware job checks device visibility and restores the compiler cache before
+building. It verifies the installed FlagTree and FlagGems runtime before the
+existing test groups run against that package.
 
 T-Head can start the profiler contract after the startup checks and wheel
 receipt verification. The runner first verifies the profiler and regression
@@ -81,6 +80,13 @@ checks that Torch-FL sees the same device counts. The startup groups retain
 the full device topology. The profiler gets a private working directory and
 caches. The same test groups run serially when mask verification fails or the
 selection differs from the full plan.
+
+Ascend provisions its build dependencies, restores a compiler snapshot when one
+is available, and builds and preflights the default Native Host wheel before
+testing. The vendor operator group uses the original pytest selection. It runs
+on four disjoint two-device workers when the CANN runtime verifies each mask.
+The workers preserve the collected node IDs and share the job's CANN compiler
+cache. If the masks cannot be verified, the original serial group runs.
 
 CPU Torch installation may choose a faster mirror. If that installation fails,
 the existing retry helper falls back to the pinned primary index with the same

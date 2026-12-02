@@ -17,10 +17,9 @@ display_name: Ascend
 setup_script: .github/scripts/set_env.sh
 setup_platform: ascend
 
-# Ascend's hook prebuilds the native library in place and probes the device only
-# when it is invoked as `build`; called as `integration` it skips both, and the
-# wheel build then finds no library to link. Every other platform provisions at
-# `integration`, so this is the one stage that is not the default.
+# Build-stage dependency setup also provisions the published Ascend wheels.
+# The default Native Host integration build consumes that environment without
+# a second in-place core build.
 setup_stage: build
 
 # The official FlagTree Ascend image: CANN 9.0.0, Python 3.11, aarch64. It is the
@@ -47,12 +46,16 @@ paths_watch:
   - csrc/runtime/allocator/backends/ascend_memory.h
   - .github/scripts/hooks/set_env_ascend.sh
   - .github/scripts/set_env_ascend.sh
+  - .github/scripts/run_ascend_vendor_shards.py
   - scripts/vendor/patch_triton_ascend.py
   - scripts/codegen/codegen_ascend.py
 
 container_volumes: []
 
-integration_environment: {}
+integration_environment:
+  FLAGCICD_NATIVE_HOST_DEFAULT: "1"
+  TORCH_FL_CI_NATIVE_HOST_CACHE: "1"
+  FLAGCICD_ASCEND_PARALLEL_TESTS: "1"
 
 container_options: >-
   --privileged

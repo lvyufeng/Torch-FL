@@ -67,6 +67,7 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert build["env"]["TORCH_FL_CI_NATIVE_HOST_CACHE_DIR"] == cache_dir
     assert "inputs.platform == 'hygon'" in prepare["if"]
     assert "inputs.platform == 'thead'" in prepare["if"]
+    assert "inputs.platform == 'ascend'" in prepare["if"]
     assert "TORCH_FL_CI_NATIVE_HOST_CACHE == '1'" in prepare["if"]
     assert "'native_host_build'" in prepare["if"]
     assert "steps.native-host-cache.outputs.restore_run != ''" in restore["if"]
@@ -93,7 +94,7 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert all(step["continue-on-error"] for step in (restore, verify, save))
 
 
-@pytest.mark.parametrize("vendor", ["hygon", "thead"])
+@pytest.mark.parametrize("vendor", ["hygon", "thead", "ascend"])
 @pytest.mark.parametrize(
     ("producer", "attempt", "seed", "restore_run", "restore_main"),
     [
@@ -152,7 +153,7 @@ def test_native_host_ci_selects_cache_by_event_and_attempt(
         assert "restore_name" not in values
 
 
-@pytest.mark.parametrize("accelerator", ["dcu", "ppu"])
+@pytest.mark.parametrize("accelerator", ["dcu", "ppu", "ascend"])
 @pytest.mark.parametrize("build_status", [None, "not_run", "failed", "passed"])
 @pytest.mark.parametrize("default_installed", [False, True])
 def test_native_host_ci_saves_only_a_validated_build_cache(
@@ -196,7 +197,7 @@ def test_native_host_ci_saves_only_a_validated_build_cache(
     assert (directory / CACHE.MANIFEST_NAME).is_file() == can_publish
 
 
-@pytest.mark.parametrize("accelerator", ["dcu", "ppu"])
+@pytest.mark.parametrize("accelerator", ["dcu", "ppu", "ascend"])
 def test_verified_snapshot_has_the_same_namespace_on_main_and_pull_requests(
     tmp_path, monkeypatch, accelerator
 ):
@@ -342,22 +343,28 @@ def test_cython_and_compiler_caches_can_fall_back_independently(tmp_path, monkey
         assert environment["CMAKE_CXX_COMPILER_LAUNCHER"] == "custom-launcher"
 
 
+@pytest.mark.parametrize("architecture", ["x86_64", "aarch64"])
 @pytest.mark.parametrize("valid", [True, False])
-def test_ccache_archive_is_checked_before_use(tmp_path, monkeypatch, valid):
+def test_ccache_archive_is_checked_before_use(
+    tmp_path, monkeypatch, architecture, valid
+):
     monkeypatch.setattr(CACHE.shutil, "which", lambda _: None)
     monkeypatch.setattr(CACHE.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(CACHE.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(CACHE.platform, "machine", lambda: architecture)
+    release = f"ccache-{CACHE.CCACHE_VERSION}-linux-{architecture}-musl-static"
     binary = b"pinned ccache executable"
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as archive:
-        member = tarfile.TarInfo(f"{CACHE.CCACHE_RELEASE}/ccache")
+        member = tarfile.TarInfo(f"{release}/ccache")
         member.size = len(binary)
         archive.addfile(member, io.BytesIO(binary))
     data = stream.getvalue()
-    monkeypatch.setattr(CACHE, "CCACHE_SHA256", hashlib.sha256(data).hexdigest())
+    monkeypatch.setitem(
+        CACHE.CCACHE_CHECKSUMS, architecture, hashlib.sha256(data).hexdigest()
+    )
     cache_root = tmp_path / "cache"
     cache_root.mkdir()
-    saved = cache_root / CACHE.CCACHE_ARCHIVE
+    saved = cache_root / f"{release}.tar.gz"
     saved.write_bytes(b"partial archive")
     tools = tmp_path / "tools"
     tools.mkdir()
@@ -365,6 +372,7 @@ def test_ccache_archive_is_checked_before_use(tmp_path, monkeypatch, valid):
 
     def download(command, **_kwargs):
         calls.append(command)
+        assert command[-1].endswith(f"/{release}.tar.gz")
         Path(command[command.index("--output") + 1]).write_bytes(
             data if valid else b"unexpected bytes"
         )

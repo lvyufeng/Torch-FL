@@ -240,7 +240,7 @@ jobs:
       - name: Prepare Native Host cache
         id: native-host-cache
         if: >-
-          ${{ (inputs.platform == 'hygon' || inputs.platform == 'thead') &&
+          ${{ (inputs.platform == 'ascend' || inputs.platform == 'hygon' || inputs.platform == 'thead') &&
               fromJSON(needs.configuration.outputs.integration_environment).TORCH_FL_CI_NATIVE_HOST_CACHE == '1' &&
               contains(fromJSON(needs.configuration.outputs.integration_tests).*.group_id, 'native_host_build') }}
         continue-on-error: true

@@ -504,6 +504,7 @@ def test_native_metax_rejects_staged_vendor_libtorch(
     [
         ("metax", False, False),
         ("ascend", False, False),
+        ("ascend", True, True),
         ("hygon", False, False),
         ("hygon", True, False),
         ("hygon", True, True),

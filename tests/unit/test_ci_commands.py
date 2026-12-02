@@ -124,6 +124,9 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(monkey
         run(current_run),
     ]
     requests = {
+        "actions/artifacts?name=ascend-native-host-main-cache-v2&per_page=30": {
+            "artifacts": [artifact(9, 9, "ascend")],
+        },
         "actions/artifacts?name=hygon-native-host-main-cache-v2&per_page=30": {
             "artifacts": artifacts,
         },
@@ -138,7 +141,7 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(monkey
     platforms = ["hygon", "thead", "ascend"]
     assert NATIVE_HOST_SEEDS.find_seeds(
         github, repository_id, current_run, platforms
-    ) == {"hygon": "2", "thead": "6"}
+    ) == {"ascend": "9", "hygon": "2", "thead": "6"}
     assert NATIVE_HOST_SEEDS.find_seeds(github, 456, current_run, platforms) == {}
 
 

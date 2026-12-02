@@ -502,6 +502,17 @@ def main():
 
     command_environment = os.environ.copy()
     command_environment.update(environment)
+    ascend_parallel = (
+        command_environment.get("REPORT_PLATFORM") == "ascend"
+        and command_environment.get("FLAGCICD_ASCEND_PARALLEL_TESTS") == "1"
+    )
+    if ascend_parallel and command_environment.get("RUNNER_TEMP"):
+        # Keep the compiler cache within the job. Each worker also keeps its
+        # process-specific files in a separate working directory.
+        cache = Path(command_environment["RUNNER_TEMP"]) / "torch-fl-ascend-op-cache"
+        command_environment.setdefault("ASCEND_CACHE_PATH", str(cache))
+        if command_environment["ASCEND_CACHE_PATH"] == str(cache):
+            cache.mkdir(parents=True, exist_ok=True)
     workdir = os.environ.get("INTEGRATION_WORKDIR")
     if workdir and not os.path.isdir(workdir):
         raise SystemExit(f"INTEGRATION_WORKDIR does not exist: {workdir}")
@@ -622,6 +633,13 @@ def main():
             if flaggems_shards and hip_mask:
                 launcher_command.append("--use-allocated-devices")
             command = f"{shlex.join(launcher_command)} {command}"
+        if ascend_parallel and record["group_id"] == "vendor_ops":
+            words = shlex.split(command)
+            if words[:4] == ["python", "-m", "pytest", "tests/integration/ops/"]:
+                launcher = Path(__file__).with_name("run_ascend_vendor_shards.py")
+                command = (
+                    f"{shlex.join([sys.executable, str(launcher.resolve())])} {command}"
+                )
         try:
             returncode, output = run_command(
                 command, test_environment, group_workdir or workdir, cancel
