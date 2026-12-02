@@ -18,10 +18,12 @@ import importlib.util
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 import pytest
@@ -506,7 +508,7 @@ def test_thead_runner_keeps_all_groups_with_verified_masks(
         if parallel and command == scheduler.PROFILER:
             assert Path(cwd) != workdir
             assert (Path(cwd) / "installed-wheel-tests").is_file()
-            assert env["TRITON_CACHE_DIR"] == str(Path(cwd).parent / "triton")
+            assert env["TRITON_CACHE_DIR"] == str(Path(cwd).parent / "runtime/triton")
             both_running.wait(5)
         elif parallel and command == "portable_top_level_contracts":
             assert Path(cwd) == workdir
@@ -558,6 +560,122 @@ def test_thead_profiler_failure_cancels_the_regression_process(monkeypatch, tmp_
             records, {"FLAGCICD_REPORT_DIR": str(tmp_path)}, workdir, run_group
         )
     assert error.value.code == 13
+
+
+def test_thead_profiler_restores_kernels_and_tuning_after_job_directory_is_removed(
+    monkeypatch, tmp_path
+):
+    monkeypatch.syspath_prepend(str(_RUNNER_PATH.parent))
+    scheduler = importlib.import_module("run_thead_integration_groups")
+    monkeypatch.setattr(scheduler, "verified_masks", lambda _: ("0,1", "2"))
+    workdir = tmp_path / "work"
+    suite = workdir / "tests/integration"
+    suite.mkdir(parents=True)
+    for name in ("profiler_support.py", "test_profiler_contract.py"):
+        (suite / name).touch()
+    compiler_cache = tmp_path / "native-host"
+    compiler_cache.mkdir()
+    environment = {
+        "FLAGCICD_REPORT_DIR": str(tmp_path),
+        "RUNNER_TEMP": str(tmp_path),
+        "TORCH_FL_CI_NATIVE_HOST_CACHE_DIR": str(compiler_cache),
+        "TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT": "1",
+    }
+    identity = {"target": ["cuda", 80, 32]}
+
+    def probe(command, *, env, text, timeout):
+        assert command[-1] == "--profiler-cache-identity"
+        assert env[scheduler.DEVICE_MASK] == "2"
+        assert text and timeout > 0
+        return json.dumps(identity)
+
+    monkeypatch.setattr(scheduler.subprocess, "check_output", probe)
+    profiler_paths = []
+    warm = False
+
+    def run_group(index, cancel=None, *, extra_environment=None, group_workdir=None):
+        row = records[index]
+        if row["group_id"] == scheduler.PROFILER:
+            triton = Path(extra_environment["TRITON_CACHE_DIR"])
+            flaggems = Path(extra_environment["FLAGGEMS_CACHE_DIR"])
+            key = triton / "TRITONKEY"
+            group = key / "__grp__kernel.json"
+            assets = ("kernel.hgbin", "kernel.json", "kernel.ttir")
+            database = flaggems / "config_cache" / "TunedConfig_thead.db"
+            profiler_paths.append(triton)
+            if warm:
+                paths = json.loads(group.read_text())["child_paths"]
+                assert paths == {asset: str(key / asset) for asset in assets[:2]}
+                assert (key / "kernel.hgbin").read_bytes() == b"compiled kernel"
+                with closing(sqlite3.connect(database)) as reader:
+                    assert reader.execute("SELECT value FROM tuned").fetchone() == (7,)
+            else:
+                assert not triton.exists()
+                key.mkdir(parents=True)
+                for asset in assets:
+                    (key / asset).write_bytes(b"compiled kernel")
+                group.write_text(
+                    json.dumps({"child_paths": {n: str(key / n) for n in assets}})
+                )
+                database.parent.mkdir(parents=True)
+                writer = connections.enter_context(
+                    closing(sqlite3.connect(database, check_same_thread=False))
+                )
+                assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+                writer.execute("CREATE TABLE tuned (value INTEGER)")
+                writer.execute("INSERT INTO tuned VALUES (7)")
+                writer.commit()
+                assert database.with_suffix(".db-wal").stat().st_size > 0
+        row["status"] = "passed"
+
+    def run_all():
+        nonlocal connections
+        with ExitStack() as connections:
+            assert scheduler.run_thead_groups(records, environment, workdir, run_group)
+        assert all(row.get("status") == "passed" for row in records)
+        assert not profiler_paths[-1].exists()
+
+    def plan():
+        return [{"group_id": group, "environment": {}} for group in scheduler.GROUPS]
+
+    connections = None
+    records = plan()
+    run_all()
+    records = plan()
+    warm = True
+    run_all()
+    assert profiler_paths[0] != profiler_paths[1]
+    records = plan()
+    warm = False
+    identity["target"][1] = 90
+    run_all()
+
+
+def test_thead_profiler_cache_rejects_missing_binary_without_partial_restore(
+    monkeypatch, tmp_path
+):
+    monkeypatch.syspath_prepend(str(_RUNNER_PATH.parent))
+    cache = importlib.import_module("thead_profiler_cache")
+    seed = tmp_path / "seed"
+    key = seed / "triton" / "TRITONKEY"
+    key.mkdir(parents=True)
+    cohort = {"target": ["cuda", 80, 32]}
+    (seed / "cohort.json").write_text(json.dumps(cohort))
+    (key / "__grp__kernel.json").write_text(
+        json.dumps(
+            {
+                "child_paths": {
+                    "kernel.json": "kernel.json",
+                    "kernel.hgbin": "kernel.hgbin",
+                }
+            }
+        )
+    )
+    (key / "kernel.json").write_text("{}")
+    runtime = tmp_path / "runtime"
+    with pytest.raises(ValueError, match="kernel.hgbin"):
+        cache.restore_profiler_cache(seed, runtime, cohort)
+    assert not runtime.exists()
 
 
 @pytest.mark.parametrize("native_default", [False, True])

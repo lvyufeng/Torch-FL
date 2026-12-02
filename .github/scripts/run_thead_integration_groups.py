@@ -4,6 +4,8 @@
 """Run the T-Head profiler alongside regression groups on disjoint devices."""
 
 import ctypes
+import hashlib
+import importlib.metadata
 import json
 import os
 import shutil
@@ -13,6 +15,8 @@ import tempfile
 import threading
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
+
+from thead_profiler_cache import restore_profiler_cache, save_profiler_cache
 
 
 STARTUP = ("environment", "autoload_contract", "multi_device_contracts")
@@ -37,8 +41,12 @@ GROUPS = (
 DEVICE_MASK = "CUDA_VISIBLE_DEVICES"
 
 
+def _ppu_runtime():
+    return ctypes.CDLL(str(Path(os.environ["CUDA_HOME"], "lib64", "libcudart.so")))
+
+
 def visible_ppu_buses():
-    runtime = ctypes.CDLL(str(Path(os.environ["CUDA_HOME"], "lib64", "libcudart.so")))
+    runtime = _ppu_runtime()
     count = ctypes.c_int()
     status = runtime.cudaGetDeviceCount(ctypes.byref(count))
     if status != 0:
@@ -57,6 +65,94 @@ def visible_ppu_buses():
             raise RuntimeError(f"Could not identify T-Head device {device} ({status})")
         buses.append(bus.value.decode("ascii"))
     return buses
+
+
+def _profiler_device_identity():
+    from torch_fl import _build_config
+    from triton.compiler.compiler import make_backend
+    from triton.runtime import driver
+
+    version = ctypes.c_int()
+    if _ppu_runtime().cudaDriverGetVersion(ctypes.byref(version)) != 0:
+        raise RuntimeError("Could not read the PPU driver version")
+    active = driver.active
+    target = active.get_current_target()
+    properties = active.utils.get_device_properties(active.get_current_device())
+    return {
+        "driver_version": version.value,
+        "device": {
+            key: properties[key]
+            for key in (
+                "max_shared_mem",
+                "max_num_regs",
+                "multiprocessor_count",
+                "warpSize",
+                "mem_bus_width",
+            )
+        },
+        "target": [target.backend, target.arch, target.warp_size],
+        "compiler": make_backend(target).hash(),
+        "wheel_kernels": sorted(_build_config.KERNELS),
+        "native_hosts": _build_config.NATIVE_HOSTS,
+        "dependencies": {
+            name: importlib.metadata.version(name) for name in ("flagtree", "flag-gems")
+        },
+    }
+
+
+def _profiler_cache_context(environment, root, workdir, mask):
+    directory = environment.get("TORCH_FL_CI_NATIVE_HOST_CACHE_DIR")
+    if (
+        environment.get("TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT") != "1"
+        or environment.get("FLAGGEMS_DB_URL")
+        or not directory
+        or not Path(directory).is_dir()
+    ):
+        return None
+    try:
+        probe_env = {
+            **environment,
+            DEVICE_MASK: mask,
+            "XDG_CACHE_HOME": str(root / "probe"),
+            "FLAGGEMS_CACHE_DIR": str(root / "probe/flaggems"),
+            "TRITON_CACHE_DIR": str(root / "probe/triton"),
+        }
+        identity = json.loads(
+            subprocess.check_output(
+                [sys.executable, __file__, "--profiler-cache-identity"],
+                env=probe_env,
+                text=True,
+                timeout=15,
+            )
+        )
+        if not isinstance(identity, dict) or not identity.get("target"):
+            raise ValueError("PPU cache identity has no target")
+        suite = Path(workdir) / "tests" / "integration"
+        sources = ("profiler_support.py", "test_profiler_contract.py")
+        cohort = {
+            "schema": 1,
+            "runtime": identity,
+            "sources": {
+                name: hashlib.sha256((suite / name).read_bytes()).hexdigest()
+                for name in sources
+            },
+            "settings": {
+                key: environment.get(key, "")
+                for key in (
+                    "FLAGOS_BACKEND_CONFIG",
+                    "FLAGTREE_BACKEND",
+                    "FLAGTUNE_INCLUDE",
+                    "GEMS_VENDOR",
+                    "TRITON_OVERRIDE_ARCH",
+                    "USE_FLAGTUNE",
+                    "USE_FLAGTUNE_COST_MODEL",
+                )
+            },
+        }
+        return Path(directory) / "thead-profiler", cohort
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"T-Head profiler cache identity unavailable ({error})", flush=True)
+        return None
 
 
 def verified_masks(environment):
@@ -114,10 +210,11 @@ def run_thead_groups(records, environment, workdir, run_group):
     ) as scratch, ThreadPoolExecutor(max_workers=1) as pool:
         root = Path(scratch)
         profile_workdir = shutil.copytree(workdir, root / "work", symlinks=True)
+        runtime = root / "runtime"
         profiler_env = {
             DEVICE_MASK: masks[1],
-            "FLAGGEMS_CACHE_DIR": str(root / "flaggems"),
-            "TRITON_CACHE_DIR": str(root / "triton"),
+            "FLAGGEMS_CACHE_DIR": str(runtime / "flaggems"),
+            "TRITON_CACHE_DIR": str(runtime / "triton"),
             "TORCHINDUCTOR_CACHE_DIR": str(root / "inductor"),
             "XDG_CACHE_HOME": str(root / "cache"),
             "TRITON_PRINT_AUTOTUNING": "1",
@@ -125,12 +222,43 @@ def run_thead_groups(records, environment, workdir, run_group):
 
         def run_profiler():
             try:
+                cache = _profiler_cache_context(environment, root, workdir, masks[1])
+                restored = 0
+                if cache is not None:
+                    archive, cohort = cache
+                    try:
+                        restored = restore_profiler_cache(archive, runtime, cohort)
+                        print(
+                            f"T-Head profiler cache restored {restored} kernels",
+                            flush=True,
+                        )
+                    except (OSError, ValueError, KeyError, TypeError) as error:
+                        print(
+                            f"Could not restore T-Head profiler cache ({error})",
+                            flush=True,
+                        )
                 run_group(
                     profiler,
                     cancel,
                     extra_environment=profiler_env,
                     group_workdir=profile_workdir,
                 )
+                if (
+                    cache is not None
+                    and not restored
+                    and records[profiler].get("status") == "passed"
+                    and not records[profiler].get("teardown_tolerated")
+                ):
+                    try:
+                        saved = save_profiler_cache(runtime, archive, cohort)
+                        print(
+                            f"T-Head profiler cache saved {saved} kernels", flush=True
+                        )
+                    except (OSError, ValueError, KeyError, TypeError) as error:
+                        print(
+                            f"Could not save T-Head profiler cache ({error})",
+                            flush=True,
+                        )
             except BaseException:
                 cancel.set()
                 raise
@@ -153,4 +281,7 @@ def run_thead_groups(records, environment, workdir, run_group):
 
 
 if __name__ == "__main__":
-    print(json.dumps(visible_ppu_buses()))
+    if sys.argv[1:] == ["--profiler-cache-identity"]:
+        print(json.dumps(_profiler_device_identity()))
+    else:
+        print(json.dumps(visible_ppu_buses()))

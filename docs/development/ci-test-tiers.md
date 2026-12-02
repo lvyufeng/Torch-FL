@@ -79,8 +79,12 @@ receipt verification. The runner first verifies the profiler and regression
 masks against the physical PCI addresses returned by the PPU runtime and
 checks that Torch-FL sees the same device counts. The startup groups retain
 the full device topology. The profiler gets a private working directory and
-caches. The same test groups run serially when mask verification fails or the
-selection differs from the full plan.
+caches. A successful profile can add its compiled Triton binaries and
+FlagGems tuning databases to the verified Native Host cache. On restore, the
+runner matches the device, compiler, and profiler inputs and rebuilds the
+Triton cache paths in the private directory. The same test groups run
+serially when mask verification fails or the selection differs from the full
+plan.
 
 CPU Torch installation may choose a faster mirror. If that installation fails,
 the existing retry helper falls back to the pinned primary index with the same
