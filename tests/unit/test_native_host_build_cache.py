@@ -273,7 +273,8 @@ def test_native_host_snapshot_rejects_a_bad_transfer_or_different_cohort(
 
 
 @pytest.mark.parametrize(
-    ("vendor", "accelerator"), [("hygon", "dcu"), ("thead", "ppu")]
+    ("vendor", "accelerator"),
+    [("hygon", "dcu"), ("thead", "ppu"), ("ascend", "ascend")],
 )
 def test_independent_build_roots_share_the_runner_cache(
     tmp_path, monkeypatch, vendor, accelerator
@@ -305,6 +306,9 @@ def test_independent_build_roots_share_the_runner_cache(
     assert first["CCACHE_NAMESPACE"] == second["CCACHE_NAMESPACE"]
     assert first["CCACHE_DIR"] == second["CCACHE_DIR"] == str(cache / "objects")
     for environment in (first, second):
+        assert (environment.get("_TORCH_FL_CI_STRIP_CYTHON_DEBUG") == "1") == (
+            vendor == "ascend"
+        )
         assert (
             environment["CMAKE_C_COMPILER_LAUNCHER"]
             == environment["CMAKE_CXX_COMPILER_LAUNCHER"]

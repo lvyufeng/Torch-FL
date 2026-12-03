@@ -186,6 +186,8 @@ def cache_environment(source, temporary, resources, *, directory=None, snapshot=
     environment = os.environ.copy()
     environment.pop("CYTHON_CACHE_DIR", None)
     environment.pop("_TORCH_FL_NATIVE_HOST_CCACHE", None)
+    if cache_vendor() == "ascend":
+        environment["_TORCH_FL_CI_STRIP_CYTHON_DEBUG"] = "1"
     try:
         cython.mkdir(parents=True, exist_ok=True)
         # Cython writes each entry through a fixed temporary filename.

@@ -987,12 +987,18 @@ def translate_python_hosts(cython_extensions, jobs):
         # staging directory is stable across fresh CI build directories.
         for extension in cython_extensions:
             extension.sources = [os.path.relpath(path) for path in extension.sources]
-    return cythonize(
+    extensions = cythonize(
         cython_extensions,
         compiler_directives={"language_level": 3, "annotation_typing": False},
         nthreads=jobs,
         cache=cython_cache,
     )
+    if os.environ.get("_TORCH_FL_CI_STRIP_CYTHON_DEBUG") == "1":
+        # Setuptools adds -g by default. Keep generated Cython objects small
+        # enough to restore on the accelerator runner before a cold build.
+        for extension in extensions:
+            extension.extra_compile_args.append("-g0")
+    return extensions
 
 
 def build_host_extensions(extensions, output, build_temp, jobs):
