@@ -148,6 +148,11 @@ jobs:
             "$state/ccache.tar.gz" | sha256sum --check
           tar -xOzf "$state/ccache.tar.gz" "$archive/ccache" > "$state/ccache"
           chmod 755 "$state/ccache"
+      - name: Restore the exact CPU compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ascend-toolchain/cache
+          key: ascend-native-hosts-cpu-${{ runner.arch }}-${{ github.sha }}
       - name: Populate the Ascend CPython compiler cache
         run: |
           set -euo pipefail
@@ -171,3 +176,12 @@ jobs:
           time python .github/scripts/smoke_ascend_cpu_hosts.py /state/build
           /state/ccache --print-log-stats
           BASH
+      - name: Retain the cold compiler snapshot for stock-image verification
+        if: github.run_attempt == 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: ascend-native-host-cpu-proof
+          path: ${{ runner.temp }}/ascend-toolchain/cache/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
