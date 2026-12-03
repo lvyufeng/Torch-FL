@@ -1,0 +1,52 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Verify the T-Head serial profiler cache
+
+on:
+  push:
+    branches: [codex/verify-thead-serial-profiler]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  replay:
+    name: Replay the verified PPU compiler cache on CPU
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Receive the stock compiler snapshot from the original hosted build
+        uses: actions/download-artifact@v4
+        timeout-minutes: 2
+        with:
+          artifact-ids: 15675529408
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: 47012184427
+          path: ${{ runner.temp }}/thead-profiler-cpu/previous
+      - name: Replay the production precompile with the verified compiler tools
+        shell: bash
+        run: |
+          python3.12 -m pip install PyYAML==6.0.2
+          python3.12 - <<'PY' | tee "$RUNNER_TEMP/thead-serial-compiler.log"
+          from pathlib import Path
+          import subprocess
+
+          import yaml
+
+          workflow = yaml.safe_load(Path('.github/workflows/prepare-thead-profiler-cache.yml').read_text())
+          steps = {step['name']: step for step in workflow['jobs']['prepare']['steps'] if 'name' in step}
+          for name in ('Verify the PPU tools and published wheels', 'Precompile the profiler workload'):
+              subprocess.run(['bash', '-euo', 'pipefail', '-c', steps[name]['run']], check=True)
+          PY
+          grep -F 'T-Head profiler compiler: 22 hits and 0 misses.' "$RUNNER_TEMP/thead-serial-compiler.log"
+      - name: Verify the real snapshot follows the serial execution path
+        run: python3.12 .github/scripts/verify_thead_serial_profiler.py
