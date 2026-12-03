@@ -40,6 +40,10 @@ def main(root):
     module.get_device_properties = unavailable
     torch.npu = module
 
+    from torch_fl.compile.flagtree_ascend_tle import ensure_tle_importable
+
+    ensure_tle_importable()
+
     import flag_gems
     from torch_fl.compat.flaggems import ops
     from torch_fl.compat.flaggems.runtime import prepare_launches
