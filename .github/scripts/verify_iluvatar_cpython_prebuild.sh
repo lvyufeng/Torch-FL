@@ -30,6 +30,12 @@ gems_pid=$!
 download "${FLAGTREE_INDEX_URL_DEFAULT%/simple}/packages/flagtree/$FLAGTREE_VERSION_iluvatar/$tree" "$state/wheels/$tree" \
   af6a7c9eddf167441fd872c3e6d673e9da572608dee79dba655b0775db740176 &
 tree_pid=$!
+# The published FlagTree library links libnccl when importing its optional
+# communication module. Satisfy that import in the CPU-only experiment.
+nccl=nvidia_nccl_cu12-2.27.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+download "https://files.pythonhosted.org/packages/6e/89/f7a07dc961b60645dbbf42e80f2bc85ade7feb9a491b11a1e973aa00071f/$nccl" "$state/wheels/$nccl" \
+  ad730cf15cb5d25fe849c6e6ca9eb5b76db16a80f13f425ac68d8e2e55624457 &
+nccl_pid=$!
 archive=ccache-4.14.3-linux-x86_64-musl-static.tar.gz
 download "https://github.com/ccache/ccache/releases/download/v4.14.3/$archive" "$state/inputs/$archive" \
   e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0 &
@@ -40,7 +46,7 @@ for layer in "$state"/inputs/layer-*.tar.gz; do
   sudo tar -xzf "$layer" --numeric-owner --exclude='.wh.*' --exclude='*/.wh.*' -C "$state/rootfs"
 done
 sudo tar --numeric-owner -C "$state/rootfs" -cf - . | docker import --platform linux/amd64 - iluvatar-native-host:cpu
-for pid in "$torch_pid" "$gems_pid" "$tree_pid" "$ccache_pid"; do wait "$pid"; done
+for pid in "$torch_pid" "$gems_pid" "$tree_pid" "$ccache_pid" "$nccl_pid"; do wait "$pid"; done
 
 image="$(awk '$1 == "ci_image:" {print $2}' .github/configs/iluvatar.yml)"
 docker run --rm -i \
@@ -62,6 +68,7 @@ python -m pip install --only-binary=:all: --no-cache-dir --no-deps --no-compile 
   pybind11 PyYAML==6.0.1 SQLAlchemy==2.0.48 greenlet==3.5.6 numpy==1.26.4 \
   filelock==4.2.4 fsspec==2026.9.0 typing_extensions==4.16.0 Jinja2==3.1.6 \
   MarkupSafe==3.0.3 mpmath==1.3.0 networkx==3.7 sympy==1.14.0
+export LD_LIBRARY_PATH="/state/venv/lib/python3.12/site-packages/nvidia/nccl/lib:$LD_LIBRARY_PATH"
 export FLAGOS_ACCELERATOR=iluvatar
 controller=.github/scripts/native_host_ci_cache.py
 if [[ -d /state/previous ]]; then
