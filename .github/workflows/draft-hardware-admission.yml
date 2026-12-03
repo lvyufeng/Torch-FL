@@ -6,6 +6,7 @@
     - synchronize
     - reopened
     - ready_for_review
+    - converted_to_draft
     branches:
     - codex/ci-queue-admission-smoke-base
   workflow_dispatch:
@@ -56,6 +57,8 @@ jobs:
         platform: ${{ fromJson(needs.discover-platforms.outputs.platforms) }}
     runs-on: ubuntu-latest
     steps:
+    - if: github.event.action == 'reopened' && matrix.platform == 'hygon'
+      run: sleep 120
     - run: 'true'
   ci-complete:
     name: "${{ github.event_name != 'pull_request' && 'CI complete' ||\n    github.event.pull_request.draft\
