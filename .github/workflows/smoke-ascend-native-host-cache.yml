@@ -1,0 +1,48 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Verify the Ascend Native Host CPU cache workflow
+
+on:
+  push:
+    branches: [codex/ci-ascend-early-cpu-cache-smoke]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cold:
+    uses: ./.github/workflows/prepare-ascend-native-host-cache.yml
+  warm:
+    needs: cold
+    name: Replay the verified compiler snapshot on fresh ARM64
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ascend-native-host-cpu-cache-v2
+          path: ${{ runner.temp }}/ascend-native-host/previous
+      - name: Replay and verify both compiler caches
+        run: |
+          set -o pipefail
+          bash .github/scripts/prepare_ascend_native_host_cache.sh 2>&1 | tee "$RUNNER_TEMP/ascend-compiler-replay.log"
+          python3 - "$RUNNER_TEMP/ascend-compiler-replay.log" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          log = Path(sys.argv[1]).read_text()
+          total = int(re.search(r"Compiled (\d+) Ascend Native Host extensions", log)[1])
+          cython = len(re.findall(r"Found compiled .* in cache", log))
+          stats = json.loads(re.search(r"Ascend CPython prebuild ccache: (\{[^\n]+\})", log)[1])
+          compiler = stats["direct_cache_hit"] + stats["preprocessed_cache_hit"]
+          print(f"Cython {cython}/{total} and ccache {compiler}/{total} hits")
+          assert total and cython == compiler == total and stats["cache_miss"] == 0
+          PY
