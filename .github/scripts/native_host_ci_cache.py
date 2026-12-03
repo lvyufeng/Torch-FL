@@ -29,6 +29,7 @@ CACHE_ERRORS = (
     KeyError,
     OSError,
     ValueError,
+    importlib.metadata.PackageNotFoundError,
     tarfile.TarError,
     subprocess.SubprocessError,
 )

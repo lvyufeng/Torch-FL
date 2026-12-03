@@ -37,6 +37,7 @@ jobs:
         timeout-minutes: 2
         with:
           artifact-ids: ${{ steps.previous-cache.outputs.artifact }}
+          merge-multiple: true
           run-id: ${{ steps.previous-cache.outputs.run }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/iluvatar-native-host/previous

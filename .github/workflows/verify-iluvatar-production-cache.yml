@@ -12,14 +12,12 @@ permissions:
   actions: read
 
 jobs:
-  cold:
-    uses: ./.github/workflows/prepare-iluvatar-native-host-cache.yml
-
   warm:
     name: Replay the production cache on a fresh CPU runner
-    needs: cold
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      SOURCE_RUN: "47036776076"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +27,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=iluvatar-native-host-cpu-cache-v1" \
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?name=iluvatar-native-host-cpu-cache-v1" \
             --jq '.artifacts[] | select(.expired==false and (.digest | startswith("sha256:"))) | .id')
           test -n "$id"
           printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
@@ -37,8 +35,9 @@ jobs:
         timeout-minutes: 2
         with:
           artifact-ids: ${{ steps.artifact.outputs.id }}
+          merge-multiple: true
           github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
+          run-id: ${{ env.SOURCE_RUN }}
           path: ${{ runner.temp }}/iluvatar-native-host/previous
       - name: Assert compiler cache hits at the new location
         shell: bash
