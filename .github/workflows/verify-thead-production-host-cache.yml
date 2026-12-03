@@ -1,0 +1,50 @@
+name: Verify the production T-Head Native Host compiler cache
+
+on:
+  push:
+    branches: [codex/verify-thead-production-host-cache]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cold:
+    name: Populate the cache through the production workflow
+    uses: ./.github/workflows/prepare-thead-native-host-cache.yml
+
+  warm:
+    name: Verify the production artifact on a fresh CPU runner
+    needs: cold
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        timeout-minutes: 2
+        with:
+          name: thead-native-host-cpu-cache-v3
+          path: ${{ runner.temp }}/thead-native-host/previous
+
+      - name: Replay the production compiler caches
+        run: |
+          set -o pipefail
+          bash .github/scripts/prepare_thead_cpu_cache.sh 2>&1 | tee "$RUNNER_TEMP/thead-production-replay.log"
+          python3 - "$RUNNER_TEMP/thead-production-replay.log" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          log = Path(sys.argv[1]).read_text()
+          total = int(re.search(r"Prepared (\d+) CPython extensions", log)[1])
+          cython = set(map(int, re.findall(r"\[\s*(\d+)/\d+\] Found compiled ", log)))
+          stats = json.loads(re.search(r"T-Head CPython prebuild ccache: (\{[^\n]+\})", log)[1])
+          hits = stats["direct_cache_hit"] + stats["preprocessed_cache_hit"]
+          print(f"Cython {len(cython)}/{total} and ccache {hits}/{total} hits")
+          assert total and cython == set(range(1, total + 1))
+          assert hits == total and stats["cache_miss"] == 0
+          PY
