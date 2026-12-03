@@ -1,0 +1,125 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Ascend CPU toolchain proof
+
+on:
+  push:
+    branches: [codex/ci-ascend-cpu-toolchain-smoke]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  toolchain:
+    name: Compile a CPython extension on hosted ARM64
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 12
+    steps:
+      - name: Download and verify the Ascend image's first three layers
+        run: |
+          mkdir -p "$RUNNER_TEMP/ascend-toolchain"
+          python3 - "$RUNNER_TEMP/ascend-toolchain" <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          import sys
+          from time import monotonic
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
+
+          registry = "https://harbor.baai.ac.cn"
+          repository = "flagos-dev/torch-fl"
+          image_digest = "cae0a29a76ff926604981e8d00ed00f6e44edac8e0d449d8ab25328d5a3c3abb"
+          layers = (
+              "967c17987c9901ad8198035350f5c74cef815f06cf0e6771e1f5116449221e55",
+              "21c60188e9091074504a44c5d06a3071b8c6b17b3f6e134f5474855c7b8bf4b2",
+              "01b5e0702745f7bdb41c68b2b2a50e7076bbb7e249dd763cd57baf27df41d8e3",
+          )
+          query = urlencode({"service": "harbor-registry", "scope": f"repository:{repository}:pull"})
+          with urlopen(f"{registry}/service/token?{query}", timeout=15) as response:
+              token = json.load(response)["token"]
+
+          def get(path):
+              request = Request(
+                  f"{registry}/v2/{repository}/{path}",
+                  headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"},
+              )
+              request.add_unredirected_header("Authorization", f"Bearer {token}")
+              return urlopen(request, timeout=45)
+
+          with get(f"manifests/sha256:{image_digest}") as response:
+              manifest = response.read()
+          assert sha256(manifest).hexdigest() == image_digest
+          assert tuple(row["digest"] for row in json.loads(manifest)["layers"][:3]) == tuple(f"sha256:{digest}" for digest in layers)
+
+          def download(layer):
+              number, digest = layer
+              started = monotonic()
+              file = Path(sys.argv[1]) / f"layer-{number}.tar.gz"
+              checksum = sha256()
+              with get(f"blobs/sha256:{digest}") as source, file.open("wb") as target:
+                  while block := source.read(1024 * 1024):
+                      checksum.update(block)
+                      target.write(block)
+              assert checksum.hexdigest() == digest
+              print(f"Verified image layer {number}, {file.stat().st_size:,} bytes in {monotonic() - started:.3f}s", flush=True)
+
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              list(pool.map(download, enumerate(layers, 1)))
+          PY
+      - name: Reconstruct the CPU toolchain and compile a CPython module
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ascend-toolchain"
+          mkdir rootfs
+          for layer in layer-*.tar.gz; do
+            tar -tzf "$layer" > "$layer.files"
+            if grep -E '(^|/)\.wh\.' "$layer.files"; then
+              echo 'Unexpected deletion marker in the toolchain layers.' >&2
+              exit 1
+            fi
+            sudo tar -xzf "$layer" --numeric-owner -C rootfs
+          done
+          sudo tar --numeric-owner -C rootfs -cf - . | docker import --platform linux/arm64 - ascend-cpu-toolchain:proof
+          docker run --rm --network none -i ascend-cpu-toolchain:proof /bin/bash -s <<'BASH'
+          set -euo pipefail
+          export PATH="/usr/local/python3.11.15/bin:$PATH"
+          test "$(uname -m)" = aarch64
+          test "$(gcc -dumpfullversion)" = 11.4.0
+          printf '%s  %s\n' \
+            6c3baa3d21eea32b960de4ad2d366d484ce1dd837eb85f4904e656758bfa1a6b "$(command -v gcc)" \
+            e9821f99072309d8679fc7c07716bdefd183672a47c9450c99c388011ebe644b "$(gcc -print-prog-name=cc1)" | sha256sum --check
+          python3.11 -VV
+          python3.11 - <<'PY'
+          import shlex
+          import subprocess
+          import sys
+          import sysconfig
+          import tempfile
+          from pathlib import Path
+
+          assert sys.version_info[:3] == (3, 11, 15)
+          include = Path(sysconfig.get_config_var("INCLUDEPY"))
+          assert len(list(include.rglob("*.h"))) == 189
+          with tempfile.TemporaryDirectory() as temporary:
+              root = Path(temporary)
+              source = root / "probe.c"
+              source.write_text(r'''
+          #include <Python.h>
+          static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "probe", NULL, -1, NULL};
+          PyMODINIT_FUNC PyInit_probe(void) { return PyModule_Create(&module); }
+          ''')
+              output = root / ("probe" + sysconfig.get_config_var("EXT_SUFFIX"))
+              subprocess.run([
+                  *shlex.split(sysconfig.get_config_var("LDSHARED")),
+                  *shlex.split(sysconfig.get_config_var("CFLAGS")),
+                  "-fPIC", f"-I{include}", str(source), "-o", str(output),
+              ], check=True)
+              sys.path.insert(0, temporary)
+              import probe
+              assert Path(probe.__file__) == output
+              print(f"Compiled and imported {output.name} using {include}", flush=True)
+          PY
+          BASH
