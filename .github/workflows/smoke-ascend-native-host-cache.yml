@@ -40,9 +40,10 @@ jobs:
 
           log = Path(sys.argv[1]).read_text()
           total = int(re.search(r"Compiled (\d+) Ascend Native Host extensions", log)[1])
-          cython = len(re.findall(r"Found compiled .* in cache", log))
+          cython = set(map(int, re.findall(r"\[\s*(\d+)/\d+\] Found compiled ", log)))
           stats = json.loads(re.search(r"Ascend CPython prebuild ccache: (\{[^\n]+\})", log)[1])
           compiler = stats["direct_cache_hit"] + stats["preprocessed_cache_hit"]
-          print(f"Cython {cython}/{total} and ccache {compiler}/{total} hits")
-          assert total and cython == compiler == total and stats["cache_miss"] == 0
+          print(f"Cython {len(cython)}/{total} and ccache {compiler}/{total} hits")
+          assert cython == set(range(1, total + 1))
+          assert total and compiler == total and stats["cache_miss"] == 0
           PY
