@@ -35,7 +35,7 @@ MANIFEST_NAME = "cache-manifest.json"
 def cache_vendor():
     accelerator = os.environ.get("FLAGOS_ACCELERATOR")
     vendor = {"dcu": "hygon", "ppu": "thead"}.get(accelerator, accelerator)
-    if vendor not in {"ascend", "hygon", "thead"}:
+    if vendor not in {"ascend", "hygon", "iluvatar", "thead"}:
         raise ValueError(f"Native Host CI cache is unavailable for {accelerator!r}")
     return vendor
 
@@ -186,7 +186,7 @@ def cache_environment(source, temporary, resources, *, directory=None, snapshot=
     environment = os.environ.copy()
     environment.pop("CYTHON_CACHE_DIR", None)
     environment.pop("_TORCH_FL_NATIVE_HOST_CCACHE", None)
-    if cache_vendor() == "ascend":
+    if cache_vendor() in {"ascend", "iluvatar"}:
         environment["_TORCH_FL_CI_STRIP_CYTHON_DEBUG"] = "1"
     try:
         cython.mkdir(parents=True, exist_ok=True)
@@ -222,7 +222,7 @@ def cache_environment(source, temporary, resources, *, directory=None, snapshot=
     # the generated Native Host extensions.
     for language in ("C", "CXX"):
         environment.setdefault(f"CMAKE_{language}_COMPILER_LAUNCHER", str(binary))
-    if cache_vendor() == "ascend":
+    if cache_vendor() in {"ascend", "iluvatar"}:
         environment["_TORCH_FL_NATIVE_HOST_CPYTHON_HEADERS"] = sysconfig.get_config_var(
             "INCLUDEPY"
         )
@@ -290,12 +290,13 @@ def build(evidence):
 
 
 def prebuild_cpython(directory):
-    if cache_vendor() != "ascend":
-        raise ValueError("This CPython prebuild requires the Ascend compiler cohort")
+    vendor = cache_vendor()
+    if vendor != "iluvatar":
+        raise ValueError("This experiment requires the Iluvatar compiler cohort")
     directory = directory.resolve()
     source = Path.cwd()
     with tempfile.TemporaryDirectory(
-        prefix="torch-fl-ascend-cpython.", dir=os.environ.get("RUNNER_TEMP")
+        prefix="torch-fl-iluvatar-cpython.", dir=os.environ.get("RUNNER_TEMP")
     ) as temporary, ExitStack() as resources:
         environment = cache_environment(
             source, Path(temporary), resources, directory=directory, snapshot=True
@@ -303,12 +304,12 @@ def prebuild_cpython(directory):
         compiler_cache = environment.get("_TORCH_FL_NATIVE_HOST_CCACHE")
         if not compiler_cache or not environment.get("CYTHON_CACHE_DIR"):
             raise ValueError(
-                "The Ascend CPython prebuild requires both compiler caches"
+                "The Iluvatar CPython prebuild requires both compiler caches"
             )
         environment.update(
             CCACHE_BASEDIR=temporary,
-            GEMS_VENDOR="ascend",
-            FLAGTREE_BACKEND="ascend",
+            GEMS_VENDOR="iluvatar",
+            FLAGTREE_BACKEND="iluvatar",
             TORCH_DEVICE_BACKEND_AUTOLOAD="0",
             PYTHONDONTWRITEBYTECODE="1",
         )
@@ -322,13 +323,15 @@ def prebuild_cpython(directory):
         subprocess.run(
             [
                 sys.executable,
-                str(source / ".github/scripts/prebuild_ascend_native_hosts.py"),
+                str(source / ".github/scripts/verify_iluvatar_cpython_hosts.py"),
                 temporary,
             ],
             env=environment,
             check=True,
         )
-        print(f"Ascend CPython prebuild ccache: {json.dumps(cache_stats(environment))}")
+        print(
+            f"Iluvatar CPython prebuild ccache: {json.dumps(cache_stats(environment))}"
+        )
     seal_snapshot(directory, source)
 
 

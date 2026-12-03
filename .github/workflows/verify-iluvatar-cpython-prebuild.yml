@@ -1,0 +1,59 @@
+name: Verify the Iluvatar Native Host CPU precompile
+
+on:
+  push:
+    branches: [codex/verify-iluvatar-cpython-prebuild]
+
+permissions:
+  contents: read
+
+jobs:
+  cold:
+    name: Populate the Iluvatar CPython compiler cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/verify_iluvatar_cpython_prebuild.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-iluvatar-cpython-cache
+          path: ${{ runner.temp }}/iluvatar-native-host/ready/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  warm:
+    name: Replay on a fresh CPU runner
+    needs: cold
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-iluvatar-cpython-cache
+          path: ${{ runner.temp }}/iluvatar-native-host/previous
+      - name: Compare compiler cache hits at the new location
+        run: |
+          set -o pipefail
+          bash .github/scripts/verify_iluvatar_cpython_prebuild.sh 2>&1 | tee "$RUNNER_TEMP/iluvatar-compiler-replay.log"
+          python3 - "$RUNNER_TEMP/iluvatar-compiler-replay.log" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          log = Path(sys.argv[1]).read_text()
+          total = int(re.search(r"Compiled (\d+) Iluvatar Native Host extensions", log)[1])
+          cython = set(map(int, re.findall(r"\[\s*(\d+)/\d+\] Found compiled ", log)))
+          stats = json.loads(re.search(r"CPython prebuild ccache: (\{[^\n]+\})", log)[1])
+          compiler = stats["direct_cache_hit"] + stats["preprocessed_cache_hit"]
+          print(f"Cython {len(cython)}/{total} and ccache {compiler}/{total} hits")
+          assert cython == set(range(1, total + 1))
+          assert total and compiler == total and stats["cache_miss"] == 0
+          PY
