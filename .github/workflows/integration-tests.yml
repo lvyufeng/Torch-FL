@@ -372,7 +372,9 @@ jobs:
         if: steps.native-host-cache.outcome == 'success' && (steps.native-host-cache.outputs.restore_run != '' || steps.ascend-cpu-seed.outputs.restore_run != '')
         uses: actions/download-artifact@v4
         continue-on-error: true
-        timeout-minutes: 2
+        # The Ascend runner moved 0.91 MB/s for the verified wheelhouse.
+        # Allow some headroom for the roughly 105 MB CPU snapshot.
+        timeout-minutes: ${{ steps.ascend-cpu-seed.outputs.restore_run != '' && 3 || 2 }}
         with:
           name: ${{ steps.native-host-cache.outputs.restore_name || steps.ascend-cpu-seed.outputs.restore_name }}
           run-id: ${{ steps.native-host-cache.outputs.restore_run || steps.ascend-cpu-seed.outputs.restore_run }}

@@ -72,6 +72,9 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert "'native_host_build'" in prepare["if"]
     assert "steps.native-host-cache.outputs.restore_run != ''" in restore["if"]
     assert "steps.ascend-cpu-seed.outputs.restore_run != ''" in restore["if"]
+    assert restore["timeout-minutes"] == (
+        "${{ steps.ascend-cpu-seed.outputs.restore_run != '' && 3 || 2 }}"
+    )
     assert (
         restore["with"]["run-id"]
         == "${{ steps.native-host-cache.outputs.restore_run || steps.ascend-cpu-seed.outputs.restore_run }}"
