@@ -208,6 +208,90 @@ def test_ascend_cpu_cache_requires_a_finalized_main_push_in_the_same_repository(
     )
 
 
+@pytest.mark.parametrize(
+    "artifact_change, run_change, accepted",
+    [
+        ({}, {}, True),
+        ({"name": NATIVE_HOST_SEEDS.ASCEND_CPU_CACHE}, {}, False),
+        ({"expired": True}, {}, False),
+        ({"digest": None}, {}, False),
+        ({}, {"id": 8}, False),
+        ({}, {"repository_id": 456}, False),
+        ({}, {"head_sha": "b" * 40}, False),
+    ],
+)
+def test_ascend_pr_cpu_seed_requires_the_exact_merge_revision_and_run(
+    artifact_change, run_change, accepted
+):
+    source_sha = "b" * 40
+    name = NATIVE_HOST_SEEDS.ASCEND_PR_CPU_CACHE_PREFIX + source_sha
+    artifacts = {
+        f"actions/runs/7/artifacts?name={name}&per_page=30": {
+            "artifacts": [
+                {
+                    "name": name,
+                    "expired": False,
+                    "digest": "sha256:" + "f" * 64,
+                    "workflow_run": {
+                        "id": 7,
+                        "repository_id": 123,
+                        "head_repository_id": 456,
+                        "head_sha": SHA,
+                        **run_change,
+                    },
+                    **artifact_change,
+                }
+            ]
+        }
+    }
+    selected = NATIVE_HOST_SEEDS.find_ascend_pr_cpu_seed(
+        artifacts.__getitem__, 123, 7, source_sha, SHA
+    )
+    assert selected == (name if accepted else None)
+
+
+@pytest.mark.parametrize(
+    "same_run_ready, hardware_main_cache, source",
+    [
+        (True, True, "pr-cpu"),
+        (False, True, None),
+        (False, False, "cpu"),
+    ],
+)
+def test_ascend_cpu_seed_prefers_the_ready_pr_cache_with_a_main_fallback(
+    tmp_path, monkeypatch, same_run_ready, hardware_main_cache, source
+):
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_REPOSITORY_ID", "123")
+    monkeypatch.setenv("GITHUB_RUN_ID", "7")
+    monkeypatch.setenv("CURRENT_PR_SOURCE_SHA", "b" * 40)
+    monkeypatch.setenv("CURRENT_PR_HEAD_SHA", SHA)
+    monkeypatch.setenv("MAIN_CACHE_AVAILABLE", str(hardware_main_cache).lower())
+    pr_name = NATIVE_HOST_SEEDS.ASCEND_PR_CPU_CACHE_PREFIX + "b" * 40
+
+    def previous_main(*args, **kwargs):
+        assert not same_run_ready and not hardware_main_cache
+        return 6
+
+    monkeypatch.setattr(
+        NATIVE_HOST_SEEDS,
+        "find_ascend_pr_cpu_seed",
+        lambda *_: pr_name if same_run_ready else None,
+    )
+    monkeypatch.setattr(NATIVE_HOST_SEEDS, "find_ascend_cpu_seed", previous_main)
+    NATIVE_HOST_SEEDS.write_ascend_cpu_seed()
+
+    if source is None:
+        assert not output.exists()
+    else:
+        run = 7 if same_run_ready else 6
+        name = pr_name if same_run_ready else NATIVE_HOST_SEEDS.ASCEND_CPU_CACHE
+        assert output.read_text() == (
+            f"restore_run={run}\nrestore_name={name}\nrestore_source={source}\n"
+        )
+
+
 class FakeGitHub:
     repository = REPOSITORY
 

@@ -44,7 +44,7 @@ jobs:
         uses: actions/upload-artifact@v4
         timeout-minutes: 2
         with:
-          name: ascend-native-host-cpu-cache-v2
+          name: ${{ github.event_name == 'pull_request' && format('ascend-native-host-pr-cpu-cache-v2-{0}', github.sha) || 'ascend-native-host-cpu-cache-v2' }}
           path: ${{ runner.temp }}/ascend-native-host/ready/
           compression-level: 0
           if-no-files-found: error

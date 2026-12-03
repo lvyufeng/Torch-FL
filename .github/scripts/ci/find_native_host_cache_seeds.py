@@ -1,7 +1,7 @@
 # Copyright 2026 FlagOS Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Select published Native Host compiler caches from pushes to main."""
+"""Select Native Host compiler caches from main or the current PR run."""
 
 import argparse
 import json
@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 VENDORS = ("ascend", "hygon", "thead")
 ASCEND_CPU_CACHE = "ascend-native-host-cpu-cache-v2"
+ASCEND_PR_CPU_CACHE_PREFIX = "ascend-native-host-pr-cpu-cache-v2-"
 
 
 def seed_candidates(repo_api, repository_id, current_run, name, *, allow_current=False):
@@ -122,6 +123,27 @@ def find_ascend_cpu_seed(repo_api, repository_id, current_run, *, allow_current)
     return newest["workflow_run"]["id"]
 
 
+def find_ascend_pr_cpu_seed(repo_api, repository_id, run_id, source_sha, head_sha):
+    if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (source_sha, head_sha)):
+        return None
+    name = ASCEND_PR_CPU_CACHE_PREFIX + source_sha
+    result = repo_api(f"actions/runs/{run_id}/artifacts?name={name}&per_page=30")
+    for artifact in result["artifacts"]:
+        run = artifact.get("workflow_run") or {}
+        if (
+            artifact["name"] == name
+            and artifact["expired"] is False
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("digest") or "")
+            and run.get("id") == run_id
+            and run.get("repository_id") == repository_id
+            # GitHub reports the PR head here. The artifact name binds the
+            # synthetic merge commit checked out by both jobs.
+            and run.get("head_sha") == head_sha
+        ):
+            return name
+    return None
+
+
 def runner_repo_api(path):
     # The Ascend CI image ships Python and has no GitHub CLI.
     root = os.environ["GITHUB_API_URL"].rstrip("/")
@@ -136,20 +158,38 @@ def runner_repo_api(path):
 
 
 def write_ascend_cpu_seed():
+    name = None
+    source = "pr-cpu"
     try:
-        run = find_ascend_cpu_seed(
-            runner_repo_api,
-            int(os.environ["GITHUB_REPOSITORY_ID"]),
-            int(os.environ["GITHUB_RUN_ID"]),
-            allow_current=os.environ.get("MAIN_PRODUCER") == "true",
-        )
+        repository_id = int(os.environ["GITHUB_REPOSITORY_ID"])
+        run = int(os.environ["GITHUB_RUN_ID"])
+        if pr_sha := os.environ.get("CURRENT_PR_SOURCE_SHA"):
+            name = find_ascend_pr_cpu_seed(
+                runner_repo_api,
+                repository_id,
+                run,
+                pr_sha,
+                os.environ.get("CURRENT_PR_HEAD_SHA", ""),
+            )
+        if name is None and os.environ.get("MAIN_CACHE_AVAILABLE") != "true":
+            run = find_ascend_cpu_seed(
+                runner_repo_api,
+                repository_id,
+                run,
+                allow_current=os.environ.get("MAIN_PRODUCER") == "true",
+            )
+            if run is not None:
+                name = ASCEND_CPU_CACHE
+                source = "cpu"
     except (OSError, KeyError, TypeError, ValueError) as error:
         print(f"::warning::Could not look up the Ascend CPU compiler cache ({error}).")
         return
-    if run is not None:
-        print(f"Using the Ascend Native Host CPU compiler cache from run {run}.")
+    if name is not None:
+        print(f"Using Ascend Native Host cache {name} from run {run}.")
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-            output.write(f"restore_run={run}\nrestore_name={ASCEND_CPU_CACHE}\n")
+            output.write(
+                f"restore_run={run}\nrestore_name={name}\nrestore_source={source}\n"
+            )
 
 
 def main():

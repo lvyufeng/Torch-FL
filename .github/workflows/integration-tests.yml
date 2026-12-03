@@ -197,11 +197,18 @@ jobs:
         if: >-
           ${{ needs.configuration.outputs.platform == 'ascend' &&
               fromJSON(needs.configuration.outputs.integration_environment).TORCH_FL_CI_NATIVE_HOST_CACHE == '1' &&
-              github.run_attempt == 1 && inputs.native_host_seed_run == '' }}
+              github.run_attempt == 1 &&
+              (inputs.native_host_seed_run == '' || github.event_name == 'pull_request') }}
         timeout-minutes: 1
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          MAIN_CACHE_AVAILABLE: ${{ inputs.native_host_seed_run != '' }}
+          CURRENT_PR_SOURCE_SHA: >-
+            ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false &&
+                inputs.checkout_repository == github.repository && inputs.checkout_ref == github.sha &&
+                github.sha || '' }}
+          CURRENT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
           MAIN_PRODUCER: >-
             ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
                 (inputs.checkout_repository || github.repository) == github.repository &&
@@ -365,8 +372,9 @@ jobs:
             fi
           fi
 
-      # First attempts can take a seed from main. Retries use their own run's
-      # artifact so a fork's new outputs stay within that workflow run.
+      # On a ready PR, prefer the CPU snapshot built from this merge revision.
+      # If it is unavailable, the first attempt can use a seed from main.
+      # A retry reuses the cache produced by the hardware job in its own run.
       - name: Restore Native Host cache
         id: native-host-cache-restore
         if: steps.native-host-cache.outcome == 'success' && (steps.native-host-cache.outputs.restore_run != '' || steps.ascend-cpu-seed.outputs.restore_run != '')
@@ -376,8 +384,8 @@ jobs:
         # Allow some headroom for the roughly 105 MB CPU snapshot.
         timeout-minutes: ${{ steps.ascend-cpu-seed.outputs.restore_run != '' && 3 || 2 }}
         with:
-          name: ${{ steps.native-host-cache.outputs.restore_name || steps.ascend-cpu-seed.outputs.restore_name }}
-          run-id: ${{ steps.native-host-cache.outputs.restore_run || steps.ascend-cpu-seed.outputs.restore_run }}
+          name: ${{ steps.ascend-cpu-seed.outputs.restore_name || steps.native-host-cache.outputs.restore_name }}
+          run-id: ${{ steps.ascend-cpu-seed.outputs.restore_run || steps.native-host-cache.outputs.restore_run }}
           github-token: ${{ github.run_attempt == 1 && github.token || '' }}
           path: ${{ steps.native-host-cache.outputs.directory }}/restored
 
@@ -398,7 +406,7 @@ jobs:
           TORCH_FL_CI_NATIVE_HOST_CACHE: ${{ fromJSON(needs.configuration.outputs.integration_environment).TORCH_FL_CI_NATIVE_HOST_CACHE }}
           TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT: ${{ steps.native-host-cache.outcome == 'success' && '1' || '' }}
           TORCH_FL_CI_NATIVE_HOST_CACHE_DIR: ${{ steps.native-host-cache.outcome == 'success' && format('{0}/{1}', steps.native-host-cache.outputs.directory, steps.native-host-cache-verify.outcome == 'success' && 'restored' || 'fresh') || '' }}
-          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outcome == 'success' && (steps.ascend-cpu-seed.outputs.restore_run != '' && 'cpu' || github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outcome == 'success' && (steps.ascend-cpu-seed.outputs.restore_source || github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
         run: |
           if [[ "$FLAGCICD_NATIVE_HOST_DEFAULT" == 1 ]]; then
             bash .github/scripts/build_native_hosts_ci.sh --build-default
@@ -494,7 +502,7 @@ jobs:
           TORCH_FL_CI_IMAGE: ${{ needs.configuration.outputs.ci_image }}
           TORCH_FL_CI_NATIVE_HOST_CACHE_SNAPSHOT: ${{ steps.native-host-cache.outcome == 'success' && '1' || '' }}
           TORCH_FL_CI_NATIVE_HOST_CACHE_DIR: ${{ steps.native-host-cache.outcome == 'success' && format('{0}/{1}', steps.native-host-cache.outputs.directory, steps.native-host-cache-verify.outcome == 'success' && 'restored' || 'fresh') || '' }}
-          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outcome == 'success' && (steps.ascend-cpu-seed.outputs.restore_run != '' && 'cpu' || github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
+          TORCH_FL_CI_NATIVE_HOST_CACHE_SOURCE: ${{ steps.native-host-cache-verify.outcome == 'success' && (steps.ascend-cpu-seed.outputs.restore_source || github.run_attempt == 1 && 'main' || 'attempt') || 'cold' }}
           METAL_DEVICE_WRAPPER_TYPE: ${{ env.METAL_DEVICE_WRAPPER_TYPE }}
           TORCH_FL_MPS_HIGH_WATERMARK_RATIO: ${{ env.TORCH_FL_MPS_HIGH_WATERMARK_RATIO }}
           TORCH_FL_MPS_LOW_WATERMARK_RATIO: ${{ env.TORCH_FL_MPS_LOW_WATERMARK_RATIO }}

@@ -205,7 +205,26 @@ def test_ascend_cpu_prebuild_starts_before_hardware_without_gating_it():
     assert producer["needs"] == "resolve-checkout"
     assert producer["uses"].endswith("/prepare-ascend-native-host-cache.yml")
     assert "github.ref == 'refs/heads/main'" in producer["if"]
+    assert "github.event_name == 'pull_request'" in producer["if"]
+    assert "github.event.pull_request.draft == false" in producer["if"]
+    assert (
+        "needs.resolve-checkout.outputs.repository == github.repository"
+        in (producer["if"])
+    )
     assert "needs.resolve-checkout.outputs.ref == github.sha" in producer["if"]
+    assert "github.run_attempt == 1" in producer["if"]
+    assert "secrets" not in producer
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/prepare-ascend-native-host-cache.yml").read_text()
+    )
+    assert set(workflow["permissions"].values()) == {"read"}
+    steps = workflow["jobs"]["prepare"]["steps"]
+    assert steps[0]["with"]["ref"] == "${{ github.sha }}"
+    assert steps[0]["with"]["persist-credentials"] is False
+    assert (
+        "ascend-native-host-pr-cpu-cache-v2-{0}', github.sha"
+        in (steps[-1]["with"]["name"])
+    )
     assert all(
         "ascend-cpu-prebuild" not in job.get("needs", [])
         for name, job in jobs.items()

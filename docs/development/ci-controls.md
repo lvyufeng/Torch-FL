@@ -79,6 +79,21 @@ cancelling main, nightly CI or another PR's requested run.
 Requested runs provide diagnostics for the PR head. Their check run belongs to
 the dispatch ref. The PR's required check comes from its automatic full-matrix run.
 
+## Ascend Native Host compiler cache
+
+The hosted ARM64 prebuild starts after source resolution on the first attempt
+of a ready pull request or a push to main. It compiles the CPython extensions
+against the pinned Ascend toolchain and publishes their Cython and ccache
+entries while the hardware job is queued or preparing its environment.
+
+The Ascend hardware job looks for the completed snapshot in the current PR
+run using the exact merge revision. The lookup does not wait for the hosted
+job. If no snapshot is ready, the hardware job can use a published main seed.
+It verifies the restored compiler cache before building, and builds locally
+when the download or verification fails. The lane builds and installs the
+default Native Host wheel and runs its full planned test set. Only main pushes
+provide seeds to other runs.
+
 ## Bounded network retry
 
 `flaky-retry.yml` listens for completed, failed runs of `ci.yml`. It checks the

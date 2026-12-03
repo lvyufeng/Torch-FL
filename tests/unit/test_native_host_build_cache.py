@@ -77,14 +77,32 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     )
     assert (
         restore["with"]["run-id"]
-        == "${{ steps.native-host-cache.outputs.restore_run || steps.ascend-cpu-seed.outputs.restore_run }}"
+        == "${{ steps.ascend-cpu-seed.outputs.restore_run || steps.native-host-cache.outputs.restore_run }}"
+    )
+    assert (
+        restore["with"]["name"]
+        == "${{ steps.ascend-cpu-seed.outputs.restore_name || steps.native-host-cache.outputs.restore_name }}"
     )
     seed = next(step for step in steps if step.get("id") == "ascend-cpu-seed")
     assert steps.index(seed) < steps.index(prepare)
     assert "github.run_attempt == 1" in seed["if"]
     assert "inputs.native_host_seed_run == ''" in seed["if"]
+    assert "github.event_name == 'pull_request'" in seed["if"]
     assert "wheelhouse-control/" in seed["run"]
     assert seed["continue-on-error"]
+    assert (
+        "inputs.checkout_repository == github.repository"
+        in (seed["env"]["CURRENT_PR_SOURCE_SHA"])
+    )
+    assert "inputs.checkout_ref == github.sha" in seed["env"]["CURRENT_PR_SOURCE_SHA"]
+    assert (
+        "github.event.pull_request.draft == false"
+        in (seed["env"]["CURRENT_PR_SOURCE_SHA"])
+    )
+    assert (
+        seed["env"]["CURRENT_PR_HEAD_SHA"]
+        == "${{ github.event.pull_request.head.sha || '' }}"
+    )
     assert "github.workflow_sha" in seed["env"]["MAIN_PRODUCER"]
     assert restore["with"]["github-token"] == (
         "${{ github.run_attempt == 1 && github.token || '' }}"
