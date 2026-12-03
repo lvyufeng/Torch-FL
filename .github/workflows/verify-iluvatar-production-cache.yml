@@ -1,0 +1,61 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Verify the production Iluvatar compiler cache
+
+on:
+  push:
+    branches: [codex/verify-iluvatar-production-cache]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cold:
+    uses: ./.github/workflows/prepare-iluvatar-native-host-cache.yml
+
+  warm:
+    name: Replay the production cache on a fresh CPU runner
+    needs: cold
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the finalized artifact ID
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=iluvatar-native-host-cpu-cache-v1" \
+            --jq '.artifacts[] | select(.expired==false and (.digest | startswith("sha256:"))) | .id')
+          test -n "$id"
+          printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        timeout-minutes: 2
+        with:
+          artifact-ids: ${{ steps.artifact.outputs.id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/iluvatar-native-host/previous
+      - name: Assert compiler cache hits at the new location
+        shell: bash
+        run: |
+          bash .github/scripts/prepare_iluvatar_native_host_cache.sh 2>&1 | tee "$RUNNER_TEMP/iluvatar-production-replay.log"
+          python3 - "$RUNNER_TEMP/iluvatar-production-replay.log" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          log = Path(sys.argv[1]).read_text()
+          total = int(re.search(r"Compiled (\d+) Iluvatar Native Host extensions", log)[1])
+          cython = set(map(int, re.findall(r"\[\s*(\d+)/\d+\] Found compiled ", log)))
+          stats = json.loads(re.search(r"CPython prebuild ccache: (\{[^\n]+\})", log)[1])
+          compiler = stats["direct_cache_hit"] + stats["preprocessed_cache_hit"]
+          print(f"Cython {len(cython)}/{total} and ccache {compiler}/{total} hits")
+          assert total >= 800 and cython == set(range(1, total + 1))
+          assert compiler == total and stats["cache_miss"] == 0
+          PY
