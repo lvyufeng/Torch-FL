@@ -33,6 +33,11 @@ def main(root):
     module = ModuleType("torch.npu")
     module.is_available = lambda: False
     module.device_count = lambda: 0
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("The CPU build has no Ascend device")
+
+    module.get_device_properties = unavailable
     torch.npu = module
 
     import flag_gems
