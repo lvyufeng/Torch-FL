@@ -1,0 +1,38 @@
+name: CI
+'on':
+  pull_request:
+    types:
+    - opened
+    branches:
+    - codex/ci-retirement-closed-smoke-base
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: pr or full nightly; weekly is reserved
+        type: choice
+        default: pr
+        options:
+        - pr
+        - nightly
+        - weekly
+      platforms:
+        description: Comma-separated platforms to run, or all
+        required: false
+        default: all
+        type: string
+      pr_number:
+        description: PR number for a trusted fork on-demand run
+        required: false
+        default: ''
+        type: string
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number
+    || inputs.pr_number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+    - run: sleep 120
