@@ -57,7 +57,7 @@ jobs:
         platform: ${{ fromJson(needs.discover-platforms.outputs.platforms) }}
     runs-on: ubuntu-latest
     steps:
-    - if: github.event.action == 'reopened' && matrix.platform == 'hygon'
+    - if: matrix.platform == 'hygon'
       run: sleep 120
     - run: 'true'
   ci-complete:
