@@ -93,9 +93,11 @@ selection differs from the full plan.
 Ascend can prepare generated CPython hosts on a hosted ARM64 runner while
 the hardware jobs queue. On a main push, the optional job uses the pinned
 Ascend image's compiler and Python layers and publishes a verified Cython and
-ccache snapshot. The hardware job can restore a ready snapshot before building
-the wheel. A missing or incompatible snapshot leaves the normal build path
-available, and hardware assignment never waits for the CPU job.
+ccache snapshot. Ascend CI compiles these generated Cython modules without
+DWARF debug information to keep the cache transfer small. The hardware job can
+restore a ready snapshot before building the wheel. A missing or incompatible
+snapshot leaves the normal build path available, and hardware assignment
+never waits for the CPU job.
 
 Ascend provisions its build dependencies, restores a compiler snapshot when one
 is available, and builds and preflights the default Native Host wheel before
