@@ -3,6 +3,7 @@
 
 """Exercise Ascend CPython source generation on a runner with no NPU."""
 
+from importlib.util import module_from_spec, spec_from_file_location
 import os
 from pathlib import Path
 import sys
@@ -40,9 +41,14 @@ def main(root):
     module.get_device_properties = unavailable
     torch.npu = module
 
-    from torch_fl.compile.flagtree_ascend_tle import ensure_tle_importable
-
-    ensure_tle_importable()
+    # The compile package initializer needs the installed C++ runtime. The TLE
+    # import bootstrap itself only depends on the standard library.
+    spec = spec_from_file_location(
+        "ascend_tle_bootstrap", source / "torch_fl/compile/flagtree_ascend_tle.py"
+    )
+    bootstrap = module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+    bootstrap.ensure_tle_importable()
 
     import flag_gems
     from torch_fl.compat.flaggems import ops
