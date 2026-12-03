@@ -40,6 +40,10 @@ cudart=cuda-cudart-10-2_10.2.89-1_amd64.deb
 download "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu1804/x86_64/$cudart" "$state/inputs/$cudart" \
   c958ac2786d35b6ccaa164b8a3e82f95483a281b0bfd205e39aafd06d28aec82 &
 cudart_pid=$!
+driver=cuda-driver-dev-10-2_10.2.89-1_amd64.deb
+download "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu1804/x86_64/$driver" "$state/inputs/$driver" \
+  282c90c8f0b0aa1f47d41087ba8f64b0192ce1d53df8a187bf7a43d5f3c55d1a &
+driver_pid=$!
 archive=ccache-4.14.3-linux-x86_64-musl-static.tar.gz
 download "https://github.com/ccache/ccache/releases/download/v4.14.3/$archive" "$state/inputs/$archive" \
   e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0 &
@@ -50,8 +54,12 @@ for layer in "$state"/inputs/layer-*.tar.gz; do
   sudo tar -xzf "$layer" --numeric-owner --exclude='.wh.*' --exclude='*/.wh.*' -C "$state/rootfs"
 done
 sudo tar --numeric-owner -C "$state/rootfs" -cf - . | docker import --platform linux/amd64 - iluvatar-native-host:cpu
-for pid in "$torch_pid" "$gems_pid" "$tree_pid" "$ccache_pid" "$nccl_pid" "$cudart_pid"; do wait "$pid"; done
+for pid in "$torch_pid" "$gems_pid" "$tree_pid" "$ccache_pid" "$nccl_pid" "$cudart_pid" "$driver_pid"; do wait "$pid"; done
 dpkg-deb --extract "$state/inputs/$cudart" "$state/runtime"
+dpkg-deb --extract "$state/inputs/$driver" "$state/runtime"
+runtime_lib="$state/runtime/usr/local/cuda-10.2/targets/x86_64-linux/lib"
+test -s "$runtime_lib/stubs/libcuda.so"
+ln -s stubs/libcuda.so "$runtime_lib/libcuda.so.1"
 
 image="$(awk '$1 == "ci_image:" {print $2}' .github/configs/iluvatar.yml)"
 docker run --rm -i \
