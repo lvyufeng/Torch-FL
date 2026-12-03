@@ -1,0 +1,72 @@
+# Generated from the production job conditions for the fork verification.
+'on':
+  pull_request:
+    types:
+    - opened
+    - synchronize
+    - reopened
+    - ready_for_review
+    branches:
+    - codex/ci-queue-admission-smoke-base
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: pr or full nightly; weekly is reserved
+        type: choice
+        default: pr
+        options:
+        - pr
+        - nightly
+        - weekly
+      platforms:
+        description: Comma-separated platforms to run, or all
+        required: false
+        default: all
+        type: string
+      pr_number:
+        description: PR number for a trusted fork on-demand run
+        required: false
+        default: ''
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number
+    || inputs.pr_number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  discover-platforms:
+    name: Draft-compatible hosted checks
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
+    steps:
+    - id: plan
+      run: printf 'platforms=%s\n' '["apple", "ascend", "enflame", "hygon", "iluvatar",
+        "kunlunxin", "metax", "mthreads", "nvidia", "thead"]' >> "$GITHUB_OUTPUT"
+  platform-pipeline:
+    name: Platform pipeline (${{ matrix.platform }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft !=
+      true
+    needs:
+    - discover-platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJson(needs.discover-platforms.outputs.platforms) }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: 'true'
+  ci-complete:
+    name: "${{ github.event_name != 'pull_request' && 'CI complete' ||\n    github.event.pull_request.draft\
+      \ == true && 'Draft hardware deferred' ||\n    'PR hardware parity' }}"
+    if: "${{ always() &&\n    (github.event_name == 'pull_request' && github.event.pull_request.draft\
+      \ != true ||\n     github.event_name != 'pull_request' && !cancelled()) }}"
+    needs:
+    - discover-platforms
+    - platform-pipeline
+    runs-on: ubuntu-latest
+    steps:
+    - env:
+        MATRIX_RESULT: ${{ needs.platform-pipeline.result }}
+      run: test "$MATRIX_RESULT" = success
