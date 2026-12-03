@@ -84,6 +84,21 @@ def profile_size():
     raise ValueError("Could not read the profiler's matrix size")
 
 
+def identify_compiler_tools(compiler):
+    version = compiler.get_ppu_llc_version()
+    portable = []
+    for line in version.splitlines():
+        if line.strip().startswith("Host CPU:"):
+            print(f"Local compiler report {line.strip()}", flush=True)
+        else:
+            portable.append(line)
+    for tool in (compiler.get_ppu_llc(), compiler.get_irformatter()):
+        with Path(tool).open("rb") as executable:
+            portable.append(file_digest(executable, "sha256").hexdigest())
+    identity = "\n".join(portable) + "\n"
+    compiler.get_ppu_llc_version = lambda: identity
+
+
 def run_profiler(phase, state):
     cache = state / phase
     os.environ["TRITON_CACHE_DIR"] = str(cache / "triton")
@@ -91,6 +106,7 @@ def run_profiler(phase, state):
     import importlib.metadata
     import triton
     from triton.backends.compiler import GPUTarget
+    from triton.backends.ppu import compiler
     from triton.compiler.compiler import make_backend
     from triton.runtime import driver
     from precompile_thead_profiler import precompile_matmul
@@ -109,6 +125,7 @@ def run_profiler(phase, state):
             return target
 
     driver.set_active(OfflineCompiler())
+    identify_compiler_tools(compiler)
     cohort = {
         "compiler": make_backend(target).hash(),
         "target": [target.backend, target.arch, target.warp_size],
