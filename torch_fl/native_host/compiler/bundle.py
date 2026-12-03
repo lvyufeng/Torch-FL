@@ -542,10 +542,10 @@ def build(directory, hosts, names, *, source_root, build_temp, emit_only=False, 
         + '\nmodule.attr("typed_callbacks")=typed_callbacks;\n}\n'
     )
     header = "\n".join((HEADER, NATIVE_HEADER, TYPED_HEADER)) + "\n"
-    # The parallel build is measured on Hygon. Leave other build cohorts on
-    # their existing compiler schedule until measured there.
-    workers = min(3, jobs) if _build_config.ACCELERATOR == "hygon" else 1
-    if workers > 1 and not emit_only:
+    accelerator = _build_config.ACCELERATOR
+    workers = min(3, jobs) if accelerator == "hygon" else 1
+    # T-Head needs smaller units, with one compiler process to bound memory.
+    if not emit_only and (accelerator == "thead" or workers > 1):
         counters = [f"SourceVariantHits_{selection['id']}" for selection in selections]
         callbacks.extend(
             Callback(
