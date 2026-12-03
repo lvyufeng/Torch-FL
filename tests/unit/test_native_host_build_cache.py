@@ -71,10 +71,18 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert "TORCH_FL_CI_NATIVE_HOST_CACHE == '1'" in prepare["if"]
     assert "'native_host_build'" in prepare["if"]
     assert "steps.native-host-cache.outputs.restore_run != ''" in restore["if"]
+    assert "steps.ascend-cpu-seed.outputs.restore_run != ''" in restore["if"]
     assert (
         restore["with"]["run-id"]
-        == "${{ steps.native-host-cache.outputs.restore_run }}"
+        == "${{ steps.native-host-cache.outputs.restore_run || steps.ascend-cpu-seed.outputs.restore_run }}"
     )
+    seed = next(step for step in steps if step.get("id") == "ascend-cpu-seed")
+    assert steps.index(seed) < steps.index(prepare)
+    assert "github.run_attempt == 1" in seed["if"]
+    assert "inputs.native_host_seed_run == ''" in seed["if"]
+    assert "wheelhouse-control/" in seed["run"]
+    assert seed["continue-on-error"]
+    assert "github.workflow_sha" in seed["env"]["MAIN_PRODUCER"]
     assert restore["with"]["github-token"] == (
         "${{ github.run_attempt == 1 && github.token || '' }}"
     )

@@ -145,6 +145,69 @@ def test_cache_seeds_are_platform_specific_main_pushes_in_this_repository(monkey
     assert NATIVE_HOST_SEEDS.find_seeds(github, 456, current_run, platforms) == {}
 
 
+def test_ascend_cpu_cache_requires_a_finalized_main_push_in_the_same_repository():
+    name = NATIVE_HOST_SEEDS.ASCEND_CPU_CACHE
+    repository_id = 123
+
+    def artifact(run_id, digest="sha256:" + "a" * 64, **changes):
+        return {
+            "id": run_id + 100,
+            "created_at": f"2026-12-02T00:{run_id:02d}:00Z",
+            "name": name,
+            "digest": digest,
+            "expired": False,
+            "workflow_run": {
+                "id": run_id,
+                "head_sha": SHA,
+                "head_branch": "main",
+                "repository_id": repository_id,
+                "head_repository_id": repository_id,
+                **changes,
+            },
+        }
+
+    def run(run_id, **changes):
+        return {
+            "id": run_id,
+            "event": "push",
+            "head_branch": "main",
+            "head_sha": SHA,
+            "path": ".github/workflows/ci.yml",
+            "repository": {"id": repository_id},
+            "head_repository": {"id": repository_id},
+            **changes,
+        }
+
+    requests = {
+        f"actions/artifacts?name={name}&per_page=30": {
+            "artifacts": [
+                artifact(1),
+                artifact(2, digest=None),
+                artifact(3, head_repository_id=987),
+                artifact(4),
+                artifact(5, head_sha="c" * 40),
+                artifact(6),
+            ],
+        },
+        "actions/workflows/ci.yml/runs?event=push&branch=main&per_page=50": {
+            "workflow_runs": [run(i) for i in (1, 2, 3, 5, 6)]
+            + [run(4, event="pull_request")],
+        },
+    }
+    assert (
+        NATIVE_HOST_SEEDS.find_ascend_cpu_seed(
+            requests.__getitem__, repository_id, 6, allow_current=False
+        )
+        == 1
+    )
+    assert (
+        NATIVE_HOST_SEEDS.find_ascend_cpu_seed(
+            requests.__getitem__, repository_id, 6, allow_current=True
+        )
+        == 6
+    )
+
+
 class FakeGitHub:
     repository = REPOSITORY
 

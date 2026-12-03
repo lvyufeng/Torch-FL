@@ -197,3 +197,17 @@ def test_case_gap_controller_comes_from_trusted_base_and_reads_submitted_data():
         "${{ inputs.registry_ref || inputs.checkout_ref || github.sha }}"
     )
     assert all(step["with"]["persist-credentials"] is False for step in checkouts)
+
+
+def test_ascend_cpu_prebuild_starts_before_hardware_without_gating_it():
+    jobs = WORKFLOW["jobs"]
+    producer = jobs["ascend-cpu-prebuild"]
+    assert producer["needs"] == "resolve-checkout"
+    assert producer["uses"].endswith("/prepare-ascend-native-host-cache.yml")
+    assert "github.ref == 'refs/heads/main'" in producer["if"]
+    assert "needs.resolve-checkout.outputs.ref == github.sha" in producer["if"]
+    assert all(
+        "ascend-cpu-prebuild" not in job.get("needs", [])
+        for name, job in jobs.items()
+        if name != "ascend-cpu-prebuild"
+    )
