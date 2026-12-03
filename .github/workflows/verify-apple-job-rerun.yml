@@ -1,0 +1,33 @@
+name: Verify selected CI job reruns
+
+on:
+  push:
+    branches: [codex/verify-apple-job-rerun]
+
+permissions: {}
+
+jobs:
+  existing:
+    name: Already successful lane
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "This lane must stay in the first attempt."
+  retry-target:
+    name: Selected lane
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: test "$ATTEMPT" -eq 2
+  gate:
+    name: Dependent parity check
+    if: always()
+    needs: [existing, retry-target]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          EXISTING: ${{ needs.existing.result }}
+          TARGET: ${{ needs.retry-target.result }}
+        run: |
+          test "$EXISTING" = success
+          test "$TARGET" = success
