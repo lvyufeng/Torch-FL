@@ -1,0 +1,70 @@
+name: Verify the Ascend Native Host compiler cache
+
+on:
+  push:
+    branches: [codex/verify-ascend-early-default-cache]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cold:
+    name: Produce the compiler cache on ARM64
+    uses: ./.github/workflows/prepare-ascend-native-host-cache.yml
+
+  warm:
+    name: Verify and replay the artifact on a fresh ARM64 runner
+    needs: cold
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify the published snapshot belongs to this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import os
+          import runpy
+          from pathlib import Path
+
+          namespace = runpy.run_path(str(Path(".github/scripts/ci/find_ascend_native_host_cache.py")))
+          assert namespace["ready_run_cache"](
+              namespace["runner_repo_api"],
+              int(os.environ["GITHUB_REPOSITORY_ID"]),
+              int(os.environ["GITHUB_RUN_ID"]),
+              namespace["CPU_CACHE"],
+              os.environ["GITHUB_SHA"],
+          )
+          print("Verified same-run artifact metadata and source revision.")
+          PY
+
+      - uses: actions/download-artifact@v4
+        timeout-minutes: 3
+        with:
+          name: ascend-native-host-cpu-cache-v2
+          path: ${{ runner.temp }}/ascend-native-host/previous
+
+      - name: Replay Cython and ccache in the pinned toolchain
+        run: |
+          set -o pipefail
+          bash .github/scripts/prepare_ascend_native_host_cache.sh 2>&1 | tee "$RUNNER_TEMP/ascend-compiler-replay.log"
+          python3 - "$RUNNER_TEMP/ascend-compiler-replay.log" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          log = Path(sys.argv[1]).read_text()
+          total = int(re.search(r"Compiled (\d+) Ascend Native Host extensions", log)[1])
+          cython = set(map(int, re.findall(r"\[\s*(\d+)/\d+\] Found compiled ", log)))
+          stats = json.loads(re.search(r"Ascend CPython prebuild ccache: (\{[^\n]+\})", log)[1])
+          hits = stats["direct_cache_hit"] + stats["preprocessed_cache_hit"]
+          print(f"Cython {len(cython)}/{total} and ccache {hits}/{total} hits")
+          assert cython == set(range(1, total + 1))
+          assert total and hits == total and stats["cache_miss"] == 0
+          PY
