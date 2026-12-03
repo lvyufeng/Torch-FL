@@ -1,0 +1,50 @@
+name: Native Host evidence selection proof
+'on':
+  push:
+    branches:
+    - codex/prove-automatic-native-evidence
+permissions:
+  contents: read
+jobs:
+  evidence:
+    name: Proof (${{ matrix.result }})
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        result:
+        - success
+        - failed-tests
+    steps:
+    - name: Write fixture evidence
+      id: integration-tests
+      continue-on-error: true
+      env:
+        RESULT: ${{ matrix.result }}
+      run: |
+        set -eu
+        folder="$RUNNER_TEMP/torch-fl-native-host-evidence"
+        mkdir -p "$folder/torch_fl"
+        printf 'receipt\n' > "$folder/wheel.json"
+        printf 'fixture only\n' > "$folder/fixture.whl"
+        printf 'preflight\n' > "$folder/preflight.log"
+        printf 'manifest\n' > "$folder/torch_fl/compatibility.json"
+        test "$RESULT" = success
+    - name: Resolve Native Host evidence directory
+      id: native-host-evidence
+      if: ${{ !cancelled() && steps.integration-tests.outcome != 'skipped' }}
+      run: printf 'directory=%s/torch-fl-native-host-evidence\n' "${RUNNER_TEMP:?}" >> "$GITHUB_OUTPUT"
+    - name: Retain native-host build and conformance evidence
+      if: ${{ !cancelled() && steps.native-host-evidence.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: evidence-${{ matrix.result }}
+        path: |
+          ${{ steps.native-host-evidence.outputs.directory }}/
+          ${{ contains(fromJSON('["pull_request","push","schedule"]'), github.event_name) &&
+              job.status == 'success' && steps.integration-tests.outcome == 'success' &&
+              format('!{0}/*.whl', steps.native-host-evidence.outputs.directory) || '' }}
+        if-no-files-found: ${{ steps.integration-tests.outcome == 'success' && 'error' || 'warn' }}
