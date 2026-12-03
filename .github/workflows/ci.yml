@@ -222,6 +222,7 @@ jobs:
           ${{ github.run_attempt == 1 &&
               (contains(fromJSON(steps.detect.outputs.platforms), 'ascend') ||
                contains(fromJSON(steps.detect.outputs.platforms), 'hygon') ||
+               contains(fromJSON(steps.detect.outputs.platforms), 'metax') ||
                contains(fromJSON(steps.detect.outputs.platforms), 'thead')) }}
         continue-on-error: true
         timeout-minutes: 1

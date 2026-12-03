@@ -68,6 +68,7 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert "inputs.platform == 'hygon'" in prepare["if"]
     assert "inputs.platform == 'thead'" in prepare["if"]
     assert "inputs.platform == 'ascend'" in prepare["if"]
+    assert "inputs.platform == 'metax'" in prepare["if"]
     assert "TORCH_FL_CI_NATIVE_HOST_CACHE == '1'" in prepare["if"]
     assert "'native_host_build'" in prepare["if"]
     assert "steps.native-host-cache.outputs.restore_run != ''" in restore["if"]
@@ -102,7 +103,7 @@ def test_native_host_ci_only_builds_with_a_verified_restored_cache():
     assert all(step["continue-on-error"] for step in (restore, verify, save))
 
 
-@pytest.mark.parametrize("vendor", ["hygon", "thead", "ascend"])
+@pytest.mark.parametrize("vendor", ["hygon", "thead", "ascend", "metax"])
 @pytest.mark.parametrize(
     ("producer", "attempt", "seed", "restore_run", "restore_main"),
     [

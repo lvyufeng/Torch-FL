@@ -12,7 +12,7 @@ import sys
 from urllib.request import Request, urlopen
 
 
-VENDORS = ("ascend", "hygon", "thead")
+VENDORS = ("ascend", "hygon", "metax", "thead")
 ASCEND_CPU_CACHE = "ascend-native-host-cpu-cache-v2"
 
 

@@ -35,7 +35,7 @@ MANIFEST_NAME = "cache-manifest.json"
 def cache_vendor():
     accelerator = os.environ.get("FLAGOS_ACCELERATOR")
     vendor = {"dcu": "hygon", "ppu": "thead"}.get(accelerator, accelerator)
-    if vendor not in {"ascend", "hygon", "thead"}:
+    if vendor not in {"ascend", "hygon", "metax", "thead"}:
         raise ValueError(f"Native Host CI cache is unavailable for {accelerator!r}")
     return vendor
 

@@ -34,7 +34,7 @@ that the CPU environment cannot execute. Filtered pytest selections do not
 claim a whole file. Test directories and device-dependent unit files stay in
 place; direct invocations without the option still run every matching file.
 
-The Ascend, Hygon, and T-Head integration lanes save CMake and Native Host
+The Ascend, Hygon, MetaX, and T-Head integration lanes save CMake and Native Host
 compiler objects alongside Cython output as platform-specific Actions artifacts
 after the Native Host build and preflight pass.
 On a first attempt, CI can restore a seed from an earlier push to main.
@@ -75,6 +75,12 @@ on a third pair, and common regression and Native Host conformance share the
 fourth. The vendor operator group uses its file sharder. The other groups run
 with the full topology in their original order. CI uses serial group scheduling
 when it cannot verify the device pairs.
+
+MetaX provisions its pinned FlagTree and FlagGems dependencies during setup.
+The integration job builds and installs one default Native Host wheel. It
+checks the installed build record, all FlagGems entry points referenced from
+the generated dispatchers, and the unchanged CPU Torch libraries before
+running the full integration plan.
 
 T-Head also builds and installs one Native Host wheel before the test groups.
 Dependency setup can run without a PPU device or an in-place build. The

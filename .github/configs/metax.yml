@@ -59,6 +59,8 @@ container_volumes: []
 # the step below that names test_dtype_coverage.py -- rather than passing
 # silently.
 integration_environment:
+  FLAGCICD_NATIVE_HOST_DEFAULT: "1"
+  TORCH_FL_CI_NATIVE_HOST_CACHE: "1"
   TORCH_ALLOW_TF32_CUBLAS_OVERRIDE: "0"
 
 container_options: >-
