@@ -1,0 +1,45 @@
+# Copyright 2026 FlagOS Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Verify the T-Head profiler cache workflow
+
+on:
+  push:
+    branches: [codex/ci-thead-profiler-cpu-cache-smoke]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    uses: ./.github/workflows/prepare-thead-profiler-cache.yml
+
+  verify:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: thead-profiler-cpu-cache-v1
+          path: seed
+      - name: Verify the portable kernel inventory
+        run: |
+          python3.12 - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          seed = Path("seed")
+          manifest = json.loads((seed / "cohort.json").read_text())
+          files = {
+              p.relative_to(seed).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in seed.rglob("*")
+              if p.is_file() and p.name != "cohort.json"
+          }
+          assert files == manifest["files"]
+          assert len([name for name in files if name.endswith(".hgbin")]) == 22
+          assert all(name.startswith("triton/") for name in files)
+          print("The workflow published 22 verified PPU kernels without tuning state.")
+          PY
