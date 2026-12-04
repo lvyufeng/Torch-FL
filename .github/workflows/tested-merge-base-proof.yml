@@ -1,0 +1,75 @@
+name: Tested merge base replay
+'on':
+  push:
+    branches:
+    - codex/prove-tested-pr-merge-base
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Verify the tested merge base
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+    - name: Check out the planner
+      uses: actions/checkout@v4
+      with:
+        path: control
+        persist-credentials: false
+    - name: Check out submitted case-gap data
+      uses: actions/checkout@v4
+      with:
+        ref: e932517e57f86452b49d487dc6a78f8880b7e73b
+        path: registry
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Resolve the tested pull request base
+      id: merge-base
+      env:
+        PR_HEAD_SHA: 5d996aa5180b4b3c520c2360b915a072d8eacb82
+      run: |
+        set -euo pipefail
+        parents=$(git -C registry show -s --format=%P HEAD)
+        read -r base head extra <<< "$parents"
+        if [[ ! "$base" =~ ^[0-9a-f]{40}$ || ! "$head" =~ ^[0-9a-f]{40}$ ||
+              "$head" != "$PR_HEAD_SHA" || -n "$extra" ]]; then
+          echo "::error::The tested pull request commit must merge the reported head into its base"
+          exit 1
+        fi
+        printf 'base_sha=%s\n' "$base" >> "$GITHUB_OUTPUT"
+        printf 'Trusted case-gap base %s\n' "$base"
+    - name: Check out trusted issue query
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ github.repository }}
+        ref: ${{ steps.merge-base.outputs.base_sha }}
+        path: trusted
+        persist-credentials: false
+        sparse-checkout: |
+          .github/scripts/ci/check_case_gap_issues.py
+        sparse-checkout-cone-mode: false
+    - name: Install the plan parser
+      run: python -m pip install PyYAML==6.0.2
+    - name: Verify the plan against an older event snapshot
+      env:
+        SOURCE_REPOSITORY: ${{ github.repository }}
+        EVENT_NAME: pull_request
+        TEST_PROFILE: pr
+        BASE_SHA: 4d8c9c794b2e942c177a31168737531c282fe564
+        HEAD_SHA: 5d996aa5180b4b3c520c2360b915a072d8eacb82
+      run: |
+        set -euo pipefail
+        python control/.github/scripts/flagcicd_plan.py --ci --source registry --output flagcicd-plan.json
+        trusted=$(git -C trusted rev-parse HEAD)
+        plan_base=$(jq -r .base_sha flagcicd-plan.json)
+        test "$trusted" = 0b81a7ce66f8f0673f97adb39f926904def01585
+        test "$plan_base" = "$trusted"
+        test "$plan_base" != "$BASE_SHA"
+        jq -e '(.expected_platforms|length) == 10 and ([.execution_plan[].groups[]]|length) == 184 and (.expected_shared_checks|length) == 5' flagcicd-plan.json
+        printf 'Event base %s\nTested merge base %s\n' "$BASE_SHA" "$trusted"
+    - name: Retain the verified plan
+      uses: actions/upload-artifact@v4
+      with:
+        name: tested-merge-plan
+        path: flagcicd-plan.json
+        if-no-files-found: error
