@@ -1,0 +1,60 @@
+name: Planned lane scheduling proof
+
+on:
+  push:
+    branches: [codex/prove-planned-lane-dispatch]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    name: Plan Apple integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      dispatch_matrix: ${{ steps.plan.outputs.dispatch_matrix }}
+      context: ${{ steps.plan.outputs.context }}
+      plan_artifact: ${{ steps.plan.outputs.artifact_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m pip install PyYAML==6.0.2
+      - name: Compile the planned Apple lane
+        id: plan
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: workflow_dispatch
+          DISPATCH_PLATFORMS: apple
+          TEST_PROFILE: pr
+          HEAD_SHA: ${{ github.sha }}
+        run: >-
+          python3 .github/scripts/flagcicd_plan.py --ci
+          --source . --output flagcicd-plan.json
+      - name: Retain the execution plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.plan.outputs.artifact_name }}
+          path: flagcicd-plan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  platform-pipeline:
+    name: Platform pipeline (${{ matrix.platform }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.dispatch_matrix) }}
+    uses: ./.github/workflows/integration-tests.yml
+    with:
+      platform: ${{ matrix.platform }}
+      lane_configuration: ${{ toJSON(matrix.lane_configuration) }}
+      test_profile: pr
+      checkout_repository: ${{ github.repository }}
+      checkout_ref: ${{ github.sha }}
+      execution_plan_artifact: ${{ needs.plan.outputs.plan_artifact }}
+      execution_plan_context: ${{ needs.plan.outputs.context }}
