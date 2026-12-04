@@ -1,0 +1,233 @@
+name: Native Host evidence timeout recovery proof
+'on':
+  push:
+    branches:
+    - codex/prove-compact-evidence-after-timeout
+permissions:
+  contents: read
+jobs:
+  compact_success:
+    name: Proof (compact-success)
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+    timeout-minutes: 6
+    steps:
+    - name: Write fixture evidence
+      id: integration-tests
+      continue-on-error: true
+      env:
+        PROOF_MODE: compact
+      run: |
+        set -eu
+        folder="$RUNNER_TEMP/torch-fl-native-host-evidence"
+        mkdir -p "$folder/torch_fl"
+        printf 'fixture only\n' > "$folder/fixture.whl"
+        if [ "$PROOF_MODE" != absent ]; then
+          printf 'receipt\n' > "$folder/wheel.json"
+          printf 'preflight\n' > "$folder/preflight.log"
+          printf 'manifest\n' > "$folder/torch_fl/compatibility.json"
+        fi
+        test "$PROOF_MODE" != full
+    - name: Resolve Native Host evidence directory
+      id: native-host-evidence
+      if: ${{ !cancelled() && steps.integration-tests.outcome != 'skipped' }}
+      env:
+        COMPACT_EVIDENCE: |-
+          ${{ contains(fromJSON('["pull_request","push","schedule"]'), github.event_name) &&
+              job.status == 'success' && steps.integration-tests.outcome == 'success' }}
+      run: |
+        printf 'directory=%s/torch-fl-native-host-evidence\ncompact=%s\n' \
+          "${RUNNER_TEMP:?}" "$COMPACT_EVIDENCE" >> "$GITHUB_OUTPUT"
+    - name: Retain native-host build and conformance evidence
+      id: retain-native-host-evidence
+      if: ${{ !cancelled() && steps.native-host-evidence.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      continue-on-error: true
+      timeout-minutes: 4
+      with:
+        name: native-host-compact-success
+        path: |
+          ${{ steps.native-host-evidence.outputs.directory }}/
+          ${{ steps.native-host-evidence.outputs.compact == 'true' &&
+              format('!{0}/*.whl', steps.native-host-evidence.outputs.directory) || '' }}
+        if-no-files-found: ${{ steps.integration-tests.outcome == 'success' && 'error' || 'warn' }}
+        compression-level: ${{ steps.native-host-evidence.outputs.compact == 'true' && 6 || 0 }}
+    - name: Finish report work
+      run: 'true'
+    - name: Retain native-host diagnostics
+      if: ${{ !cancelled() && (steps.retain-native-host-evidence.outcome == 'failure' || steps.retain-native-host-evidence.outcome == 'cancelled') }}
+      uses: actions/upload-artifact@v4
+      timeout-minutes: 2
+      with:
+        name: native-host-diagnostics-compact-success
+        path: |
+          ${{ steps.native-host-evidence.outputs.directory }}/
+          !${{ steps.native-host-evidence.outputs.directory }}/*.whl
+        if-no-files-found: ${{ steps.integration-tests.outcome == 'success' && 'error' || 'warn' }}
+  full_success:
+    name: Proof (full-success)
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+    timeout-minutes: 6
+    steps:
+    - name: Write fixture evidence
+      id: integration-tests
+      continue-on-error: true
+      env:
+        PROOF_MODE: full
+      run: |
+        set -eu
+        folder="$RUNNER_TEMP/torch-fl-native-host-evidence"
+        mkdir -p "$folder/torch_fl"
+        printf 'fixture only\n' > "$folder/fixture.whl"
+        if [ "$PROOF_MODE" != absent ]; then
+          printf 'receipt\n' > "$folder/wheel.json"
+          printf 'preflight\n' > "$folder/preflight.log"
+          printf 'manifest\n' > "$folder/torch_fl/compatibility.json"
+        fi
+        test "$PROOF_MODE" != full
+    - name: Resolve Native Host evidence directory
+      id: native-host-evidence
+      if: ${{ !cancelled() && steps.integration-tests.outcome != 'skipped' }}
+      env:
+        COMPACT_EVIDENCE: |-
+          ${{ contains(fromJSON('["pull_request","push","schedule"]'), github.event_name) &&
+              job.status == 'success' && steps.integration-tests.outcome == 'success' }}
+      run: |
+        printf 'directory=%s/torch-fl-native-host-evidence\ncompact=%s\n' \
+          "${RUNNER_TEMP:?}" "$COMPACT_EVIDENCE" >> "$GITHUB_OUTPUT"
+    - name: Retain native-host build and conformance evidence
+      id: retain-native-host-evidence
+      if: ${{ !cancelled() && steps.native-host-evidence.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      continue-on-error: true
+      timeout-minutes: 4
+      with:
+        name: native-host-full-success
+        path: |
+          ${{ steps.native-host-evidence.outputs.directory }}/
+          ${{ steps.native-host-evidence.outputs.compact == 'true' &&
+              format('!{0}/*.whl', steps.native-host-evidence.outputs.directory) || '' }}
+        if-no-files-found: ${{ steps.integration-tests.outcome == 'success' && 'error' || 'warn' }}
+        compression-level: ${{ steps.native-host-evidence.outputs.compact == 'true' && 6 || 0 }}
+    - name: Finish report work
+      run: 'true'
+    - name: Retain native-host diagnostics
+      if: ${{ !cancelled() && (steps.retain-native-host-evidence.outcome == 'failure' || steps.retain-native-host-evidence.outcome == 'cancelled') }}
+      uses: actions/upload-artifact@v4
+      timeout-minutes: 2
+      with:
+        name: native-host-diagnostics-full-success
+        path: |
+          ${{ steps.native-host-evidence.outputs.directory }}/
+          !${{ steps.native-host-evidence.outputs.directory }}/*.whl
+        if-no-files-found: ${{ steps.integration-tests.outcome == 'success' && 'error' || 'warn' }}
+  compact_fallback:
+    name: Proof (compact-fallback)
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+    timeout-minutes: 6
+    steps:
+    - name: Write fixture evidence
+      id: integration-tests
+      continue-on-error: true
+      env:
+        PROOF_MODE: timeout
+      run: |
+        set -eu
+        folder="$RUNNER_TEMP/torch-fl-native-host-evidence"
+        mkdir -p "$folder/torch_fl"
+        printf 'fixture only\n' > "$folder/fixture.whl"
+        if [ "$PROOF_MODE" != absent ]; then
+          printf 'receipt\n' > "$folder/wheel.json"
+          printf 'preflight\n' > "$folder/preflight.log"
+          printf 'manifest\n' > "$folder/torch_fl/compatibility.json"
+        fi
+        test "$PROOF_MODE" != full
+    - name: Resolve Native Host evidence directory
+      id: native-host-evidence
+      if: ${{ !cancelled() && steps.integration-tests.outcome != 'skipped' }}
+      env:
+        COMPACT_EVIDENCE: |-
+          ${{ contains(fromJSON('["pull_request","push","schedule"]'), github.event_name) &&
+              job.status == 'success' && steps.integration-tests.outcome == 'success' }}
+      run: |
+        printf 'directory=%s/torch-fl-native-host-evidence\ncompact=%s\n' \
+          "${RUNNER_TEMP:?}" "$COMPACT_EVIDENCE" >> "$GITHUB_OUTPUT"
+    - name: Retain native-host build and conformance evidence
+      id: retain-native-host-evidence
+      if: ${{ !cancelled() && steps.native-host-evidence.outcome == 'success' }}
+      continue-on-error: true
+      timeout-minutes: 1
+      run: sleep 90
+    - name: Finish report work
+      run: 'true'
+    - name: Retain native-host diagnostics
+      if: ${{ !cancelled() && (steps.retain-native-host-evidence.outcome == 'failure' || steps.retain-native-host-evidence.outcome == 'cancelled') }}
+      uses: actions/upload-artifact@v4
+      timeout-minutes: 2
+      with:
+        name: native-host-diagnostics-compact-fallback
+        path: |
+          ${{ steps.native-host-evidence.outputs.directory }}/
+          !${{ steps.native-host-evidence.outputs.directory }}/*.whl
+        if-no-files-found: ${{ steps.integration-tests.outcome == 'success' && 'error' || 'warn' }}
+  missing_diagnostics:
+    name: Proof (missing-diagnostics)
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+    timeout-minutes: 6
+    steps:
+    - name: Write fixture evidence
+      id: integration-tests
+      continue-on-error: true
+      env:
+        PROOF_MODE: absent
+      run: |
+        set -eu
+        folder="$RUNNER_TEMP/torch-fl-native-host-evidence"
+        mkdir -p "$folder/torch_fl"
+        printf 'fixture only\n' > "$folder/fixture.whl"
+        if [ "$PROOF_MODE" != absent ]; then
+          printf 'receipt\n' > "$folder/wheel.json"
+          printf 'preflight\n' > "$folder/preflight.log"
+          printf 'manifest\n' > "$folder/torch_fl/compatibility.json"
+        fi
+        test "$PROOF_MODE" != full
+    - name: Resolve Native Host evidence directory
+      id: native-host-evidence
+      if: ${{ !cancelled() && steps.integration-tests.outcome != 'skipped' }}
+      env:
+        COMPACT_EVIDENCE: |-
+          ${{ contains(fromJSON('["pull_request","push","schedule"]'), github.event_name) &&
+              job.status == 'success' && steps.integration-tests.outcome == 'success' }}
+      run: |
+        printf 'directory=%s/torch-fl-native-host-evidence\ncompact=%s\n' \
+          "${RUNNER_TEMP:?}" "$COMPACT_EVIDENCE" >> "$GITHUB_OUTPUT"
+    - name: Retain native-host build and conformance evidence
+      id: retain-native-host-evidence
+      if: ${{ !cancelled() && steps.native-host-evidence.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      continue-on-error: true
+      timeout-minutes: 4
+      with:
+        name: native-host-missing-diagnostics
+        path: ${{ steps.native-host-evidence.outputs.directory }}/file-absent-from-fixture
+        if-no-files-found: ${{ steps.integration-tests.outcome == 'success' && 'error' || 'warn' }}
+        compression-level: ${{ steps.native-host-evidence.outputs.compact == 'true' && 6 || 0 }}
+    - name: Finish report work
+      run: 'true'
+    - name: Retain native-host diagnostics
+      if: ${{ !cancelled() && (steps.retain-native-host-evidence.outcome == 'failure' || steps.retain-native-host-evidence.outcome == 'cancelled') }}
+      uses: actions/upload-artifact@v4
+      timeout-minutes: 2
+      with:
+        name: native-host-diagnostics-missing-diagnostics
+        path: |
+          ${{ steps.native-host-evidence.outputs.directory }}/
+          !${{ steps.native-host-evidence.outputs.directory }}/*.whl
+        if-no-files-found: ${{ steps.integration-tests.outcome == 'success' && 'error' || 'warn' }}
