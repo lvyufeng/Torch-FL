@@ -314,6 +314,18 @@ VARIABLES: dict[str, tuple[str, str, str]] = {
         "Reject numerical CPU fallback when a Native Host wheel loads. Set 0 "
         "to keep the platform's CPU fallback for uncovered operations",
     ),
+    "FLAGOS_FLAGATTENTION_SOURCE": (
+        SCOPE_BUILD,
+        "Unset",
+        "FlagAttention checkout providing Native Host FlashAttention build modules. "
+        "By default use the installed flag_attn package",
+    ),
+    "FLAGOS_NVIDIA_FA2_PYTORCH_SOURCE": (
+        SCOPE_BUILD,
+        "Unset",
+        "PyTorch v2.10.0 checkout with FlashAttention and CUTLASS submodules "
+        "for a Hopper Native Host wheel",
+    ),
     "FLAGOS_NVIDIA_FA3_SOURCE": (
         SCOPE_BUILD,
         "Unset",
