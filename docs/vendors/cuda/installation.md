@@ -107,6 +107,15 @@ sum, mean, L2 norm, and embedding backward inputs. The published FlagGems
 kernels remain available through Native Host. These routes work with CPU
 PyTorch and `FLAGOS_DISABLE_CPU_FALLBACK=1`.
 
+#### FlagAttention build dependency
+
+For FA2 or FA3, install FlagAttention with the Native Host providers into
+the build environment, or point `FLAGOS_FLAGATTENTION_SOURCE` at an absolute
+path to a FlagAttention checkout containing `src/flag_attn/native_host`.
+Torch-FL links the selected provider objects into the extension. This
+does not require importing FlagAttention during training. Builds without
+either flash provider do not need FlagAttention.
+
 #### PyTorch 2.10 SDPA
 
 On Hopper, set `FLAGOS_NVIDIA_FA2_PYTORCH_SOURCE` to a PyTorch v2.10.0
@@ -162,7 +171,12 @@ import os
 import shutil
 from importlib.util import find_spec
 from pathlib import Path
-from scripts.codegen.codegen_nvidia_fa3 import deterministic_interface
+import runpy
+
+root = os.environ.get("FLAGOS_FLAGATTENTION_SOURCE")
+package = Path(root) / "src/flag_attn" if root else Path(find_spec("flag_attn").origin).parent
+generator = package / "native_host/codegen_nvidia_fa3.py"
+deterministic_interface = runpy.run_path(str(generator))["deterministic_interface"]
 
 source = Path(find_spec("flash_attn_3_nv").origin).parent
 target = Path(os.environ["REF_ROOT"]) / source.name

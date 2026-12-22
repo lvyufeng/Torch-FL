@@ -627,14 +627,8 @@ endif()
 if(_flagos_is_cuda)
   if(FLAGOS_NATIVE_HOSTS)
     target_compile_definitions(${LIBRARY_NAME} PRIVATE FLAGOS_NATIVE_NVIDIA_GRAPHS=1)
-    if(NOT "$ENV{FLAGOS_NVIDIA_FA2_PYTORCH_SOURCE}" STREQUAL "")
-      include("${CMAKE_SOURCE_DIR}/cmake/nvidia_fa2.cmake")
-      flagos_add_nvidia_fa2(${LIBRARY_NAME} "$ENV{FLAGOS_NVIDIA_FA2_PYTORCH_SOURCE}")
-    endif()
-    if(NOT "$ENV{FLAGOS_NVIDIA_FA3_SOURCE}" STREQUAL "")
-      include("${CMAKE_SOURCE_DIR}/cmake/nvidia_fa3.cmake")
-      flagos_add_nvidia_fa3(${LIBRARY_NAME} "$ENV{FLAGOS_NVIDIA_FA3_SOURCE}")
-    endif()
+    include("${CMAKE_SOURCE_DIR}/cmake/flagattention.cmake")
+    torch_fl_add_flagattention(${LIBRARY_NAME})
     target_sources(${LIBRARY_NAME} PRIVATE
       native_host/backends/nvidia/dense_cast.cu
       native_host/backends/nvidia/indexing.cu

@@ -64,6 +64,8 @@ consults, so a stale export cannot make a wheel describe itself wrongly.
 | `FLAGOS_BUILD_FLAGGEMS` | Build | `ON`, `OFF` on `bpu` | Compile the FlagGems Python kernel wrappers (calls into Python, no C++ linking). Set `OFF` for a runtime-only build with no FlagGems routes (`bpu`) |
 | `FLAGOS_BUILD_NATIVE_HOST` | Build | `OFF` | Generate and compile FlagGems host source into a supported CPU-Torch wheel. Requires published FlagGems and compiler wheels, Cython and the platform SDK at build time. FlagGems C++ and TileOPs must be disabled. The wheel records this choice as `NATIVE_HOSTS` |
 | `FLAGOS_BUILD_NATIVE_HOST_STRICT_ROUTES` | Build | `ON` for Native Host builds | Reject numerical CPU fallback at import. Set `0` to keep the default platform fallback for uncovered operations while using the packaged hosts on accelerated routes. `FLAGOS_DISABLE_CPU_FALLBACK=1` still enforces a strict run. |
+| `FLAGOS_FLAGATTENTION_SOURCE` | Build | Unset | FlagAttention checkout providing Native Host FlashAttention build modules. By default use the installed flag_attn package |
+| `FLAGOS_NVIDIA_FA2_PYTORCH_SOURCE` | Build | Unset | PyTorch v2.10.0 checkout with FlashAttention and CUTLASS submodules for a Hopper Native Host wheel |
 | `FLAGOS_NVIDIA_FA3_SOURCE` | Build | Unset | Source checkout of the published NVIDIA FlashAttention 3 v1.0.3 provider and its CUTLASS submodule for a Hopper Native Host wheel |
 | `FLAGOS_NATIVE_HOST_DEVICE_BUNDLE` | Build | Unset | A directory of precompiled device binaries and launch metadata to stage into the Native Host wheel |
 | `FLAGOS_BUILD_BOXING` | Build | `OFF` | Retired. Enabling this setting raises a build error. Use the platform's ordinary wheel |
